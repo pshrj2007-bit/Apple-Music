@@ -26,14 +26,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 enum class HomeTab {
-    Songs, Albums, Artists, Folders
+    Songs, Albums, Artists, Folders, Playlists
 }
 
 @Immutable
 data class GroupedItem(
     val name: String,
     val songCount: Int,
-    val artworkUri: String? = null
+    val artworkUri: String? = null,
+    val key: String = name,
+    val subtitle: String = ""
 )
 
 class HomeScreenViewModel(
@@ -41,7 +43,7 @@ class HomeScreenViewModel(
     private val userPrefs: UserPrefs
 ) : ViewModel() {
     private val _allSongs = MutableStateFlow<List<Song>>(emptyList())
-    
+
     private val _songsTab = MutableStateFlow<List<Song>>(emptyList())
     val songsTab: StateFlow<List<Song>> = _songsTab.asStateFlow()
 
@@ -54,6 +56,12 @@ class HomeScreenViewModel(
     private val _foldersTab = MutableStateFlow<List<GroupedItem>>(emptyList())
     val foldersTab: StateFlow<List<GroupedItem>> = _foldersTab.asStateFlow()
 
+    private val _playlistsTab = MutableStateFlow<List<GroupedItem>>(emptyList())
+    val playlistsTab: StateFlow<List<GroupedItem>> = _playlistsTab.asStateFlow()
+
+    private val _playlists = MutableStateFlow<Map<String, List<Long>>>(emptyMap())
+    val playlists: StateFlow<Map<String, List<Long>>> = _playlists.asStateFlow()
+
     private val _displaySongs = MutableStateFlow<List<Song>>(emptyList())
     val songs: StateFlow<List<Song>> = _displaySongs.asStateFlow()
 
@@ -62,6 +70,14 @@ class HomeScreenViewModel(
 
     private val _selectedGroup = MutableStateFlow<String?>(null)
     val selectedGroup: StateFlow<String?> = _selectedGroup.asStateFlow()
+
+    private var selectedGroupKey: String? = null
+
+    private val _isSelectionMode = MutableStateFlow(false)
+    val isSelectionMode: StateFlow<Boolean> = _isSelectionMode.asStateFlow()
+
+    private val _selectedSongIds = MutableStateFlow<Set<Long>>(emptySet())
+    val selectedSongIds: StateFlow<Set<Long>> = _selectedSongIds.asStateFlow()
 
     private val _alphabetMap = MutableStateFlow<Map<Char, Int>>(emptyMap())
     val alphabetMap: StateFlow<Map<Char, Int>> = _alphabetMap.asStateFlow()
@@ -81,8 +97,10 @@ class HomeScreenViewModel(
     private val _duration = MutableStateFlow(0L)
     val duration: StateFlow<Long> = _duration.asStateFlow()
 
+    private val alacCache = mutableMapOf<Long, Boolean>()
     private var mediaController: MediaController? = null
     private var progressJob: Job? = null
+    private var alacDetectionJob: Job? = null
 
     init {
         refreshSongs()
@@ -147,28 +165,43 @@ class HomeScreenViewModel(
 
     fun refreshSongs() {
         viewModelScope.launch {
-            val allSongs = withContext(Dispatchers.IO) {
+            val rawSongs = withContext(Dispatchers.IO) {
                 repository.fetchSongs()
+            }
+            val allSongs = rawSongs.map { song ->
+                val cachedAlac = alacCache[song.id]
+                if (cachedAlac == true && !song.isLossless) song.copy(isLossless = true) else song
             }
             _allSongs.value = allSongs
 
             withContext(Dispatchers.Default) {
                 val songsSorted = allSongs.sortedBy { it.title.lowercase() }
-                val artists = allSongs.groupBy { it.artist }.map { 
-                    GroupedItem(it.key, it.value.size, it.value.firstOrNull()?.albumArtUri) 
+                val artists = allSongs.groupBy { it.artist }.map {
+                    GroupedItem(it.key, it.value.size, it.value.firstOrNull()?.albumArtUri)
                 }.sortedBy { it.name.lowercase() }
-                val albums = allSongs.groupBy { it.album }.map { 
-                    GroupedItem(it.key, it.value.size, it.value.firstOrNull()?.albumArtUri) 
+                val albums = allSongs.groupBy { it.album }.map {
+                    GroupedItem(it.key, it.value.size, it.value.firstOrNull()?.albumArtUri)
                 }.sortedBy { it.name.lowercase() }
-                val folders = allSongs.groupBy { it.folderName }.map { 
-                    GroupedItem(it.key, it.value.size, it.value.firstOrNull()?.albumArtUri) 
-                }.sortedBy { it.name.lowercase() }
+                val folders = allSongs.groupBy { it.folderPath }.map { (path, groupSongs) ->
+                    val name = groupSongs.firstOrNull()?.folderName ?: "Unknown"
+                    val relativeSubtitle = formatRelativeFolderPath(path)
+                    GroupedItem(
+                        name = name,
+                        songCount = groupSongs.size,
+                        artworkUri = groupSongs.firstOrNull()?.albumArtUri,
+                        key = path,
+                        subtitle = relativeSubtitle
+                    )
+                }.sortedWith(compareBy({ it.name.lowercase() }, { it.subtitle.lowercase() }))
 
                 _songsTab.value = songsSorted
                 _artistsTab.value = artists
                 _albumsTab.value = albums
                 _foldersTab.value = folders
             }
+
+            loadPlaylists(allSongs)
+            detectAlacTracksAsync(allSongs)
 
             val lastId = userPrefs.getLastSongId()
             if (lastId != -1L && _selectedSong.value == null) {
@@ -194,45 +227,182 @@ class HomeScreenViewModel(
                     }
                 }
             }
-            
+
             updateDisplay()
         }
     }
 
+    private fun detectAlacTracksAsync(songs: List<Song>) {
+        alacDetectionJob?.cancel()
+        val m4aCandidates = songs.filter {
+            it.fileExtension == "m4a" && !it.isLossless && !alacCache.containsKey(it.id)
+        }
+        if (m4aCandidates.isEmpty()) return
+
+        alacDetectionJob = viewModelScope.launch(Dispatchers.IO) {
+            val detectedAlacIds = mutableSetOf<Long>()
+            for (song in m4aCandidates) {
+                val isAlac = repository.isAlacTrack(song.contentUri)
+                alacCache[song.id] = isAlac
+                if (isAlac) {
+                    detectedAlacIds.add(song.id)
+                }
+            }
+            if (detectedAlacIds.isNotEmpty()) {
+                val updatedAll = _allSongs.value.map { s ->
+                    if (s.id in detectedAlacIds) s.copy(isLossless = true) else s
+                }
+                _allSongs.value = updatedAll
+                _songsTab.value = _songsTab.value.map { s ->
+                    if (s.id in detectedAlacIds) s.copy(isLossless = true) else s
+                }
+                _displaySongs.value = _displaySongs.value.map { s ->
+                    if (s.id in detectedAlacIds) s.copy(isLossless = true) else s
+                }
+            }
+        }
+    }
+
+    private fun formatRelativeFolderPath(path: String): String {
+        val prefixes = listOf("/storage/emulated/0/", "/sdcard/")
+        val stripped = prefixes.firstOrNull { path.startsWith(it) }?.let {
+            path.removePrefix(it)
+        } ?: path
+        return stripped.trim('/')
+    }
+
+    private fun loadPlaylists(songs: List<Song> = _allSongs.value) {
+        val stored = userPrefs.getPlaylists()
+        _playlists.value = stored
+        val songMap = songs.associateBy { it.id }
+        _playlistsTab.value = stored.entries.map { (name, ids) ->
+            val existingSongs = ids.mapNotNull { songMap[it] }
+            GroupedItem(
+                name = name,
+                songCount = existingSongs.size,
+                artworkUri = existingSongs.firstOrNull()?.albumArtUri,
+                key = name
+            )
+        }.sortedBy { it.name.lowercase() }
+    }
+
     fun onTabSelected(tab: HomeTab) {
+        clearSelection()
         _selectedTab.value = tab
         _selectedGroup.value = null
+        selectedGroupKey = null
         updateDisplay()
     }
 
-    fun onGroupSelected(groupName: String) {
+    fun onGroupSelected(groupName: String, groupKey: String = groupName) {
+        clearSelection()
         _selectedGroup.value = groupName
+        selectedGroupKey = groupKey
         updateDisplay()
     }
 
     fun navigateBack() {
+        if (_isSelectionMode.value) {
+            clearSelection()
+            return
+        }
         if (_selectedGroup.value != null) {
             _selectedGroup.value = null
+            selectedGroupKey = null
             updateDisplay()
         }
+    }
+
+    fun enterSelectionMode(songId: Long) {
+        _isSelectionMode.value = true
+        _selectedSongIds.value = _selectedSongIds.value + songId
+    }
+
+    fun toggleSongSelection(songId: Long) {
+        val updated = _selectedSongIds.value.toMutableSet()
+        if (!updated.add(songId)) {
+            updated.remove(songId)
+        }
+        _selectedSongIds.value = updated
+        if (updated.isEmpty()) {
+            _isSelectionMode.value = false
+        }
+    }
+
+    fun selectAllDisplayed() {
+        val displayedIds = _displaySongs.value.map { it.id }.toSet()
+        if (displayedIds.isEmpty()) return
+        if (_selectedSongIds.value.containsAll(displayedIds)) {
+            clearSelection()
+        } else {
+            _isSelectionMode.value = true
+            _selectedSongIds.value = displayedIds
+        }
+    }
+
+    fun clearSelection() {
+        _isSelectionMode.value = false
+        _selectedSongIds.value = emptySet()
+    }
+
+    fun addSelectedToPlaylist(playlistName: String) {
+        val ids = _selectedSongIds.value
+        if (ids.isEmpty()) return
+        if (userPrefs.addSongsToPlaylist(playlistName, ids)) {
+            loadPlaylists()
+            if (_selectedTab.value == HomeTab.Playlists && selectedGroupKey == playlistName) {
+                updateDisplay()
+            }
+            clearSelection()
+        }
+    }
+
+    fun createPlaylistAndAddSelected(playlistName: String): Boolean {
+        val trimmed = playlistName.trim()
+        if (trimmed.isEmpty()) return false
+        userPrefs.createPlaylist(trimmed)
+        val ids = _selectedSongIds.value
+        if (ids.isNotEmpty()) {
+            userPrefs.addSongsToPlaylist(trimmed, ids)
+            clearSelection()
+        }
+        loadPlaylists()
+        return true
+    }
+
+    fun deletePlaylist(playlistName: String) {
+        userPrefs.deletePlaylist(playlistName)
+        loadPlaylists()
+        if (_selectedTab.value == HomeTab.Playlists && selectedGroupKey == playlistName) {
+            _selectedGroup.value = null
+            selectedGroupKey = null
+        }
+        updateDisplay()
     }
 
     private fun updateDisplay() {
         val tab = _selectedTab.value
         val group = _selectedGroup.value
+        val groupKey = selectedGroupKey ?: group
         val all = _allSongs.value
+        val currentPlaylists = _playlists.value
 
         viewModelScope.launch {
-            if (group != null) {
+            if (group != null && groupKey != null) {
                 val filtered = withContext(Dispatchers.Default) {
                     when (tab) {
-                        HomeTab.Artists -> all.filter { it.artist == group }
-                        HomeTab.Albums -> all.filter { it.album == group }
-                        HomeTab.Folders -> all.filter { it.folderName == group }
-                        else -> all
-                    }.sortedBy { it.title.lowercase() }
+                        HomeTab.Artists -> all.filter { it.artist == group }.sortedBy { it.title.lowercase() }
+                        HomeTab.Albums -> all.filter { it.album == group }.sortedBy { it.title.lowercase() }
+                        HomeTab.Folders -> all.filter { it.folderPath == groupKey }.sortedBy { it.title.lowercase() }
+                        HomeTab.Playlists -> {
+                            val ids = currentPlaylists[groupKey].orEmpty()
+                            val songMap = all.associateBy { it.id }
+                            ids.mapNotNull { songMap[it] }
+                        }
+                        else -> all.sortedBy { it.title.lowercase() }
+                    }
                 }
-                
+
                 _displaySongs.value = filtered
                 updateAlphabetMap(filtered)
             } else {
@@ -241,8 +411,9 @@ class HomeScreenViewModel(
                     HomeTab.Artists -> updateAlphabetMapForGroups(_artistsTab.value)
                     HomeTab.Albums -> updateAlphabetMapForGroups(_albumsTab.value)
                     HomeTab.Folders -> updateAlphabetMapForGroups(_foldersTab.value)
+                    HomeTab.Playlists -> updateAlphabetMapForGroups(_playlistsTab.value)
                 }
-                
+
                 if (tab == HomeTab.Songs) {
                     _displaySongs.value = _songsTab.value
                 } else {

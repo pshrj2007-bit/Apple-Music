@@ -1,8 +1,11 @@
 package com.music.cue.org.screens.home.components
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -14,37 +17,59 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.music.cue.org.data.Song
 import com.music.cue.org.lottie.NowPlayingAnimation
+import com.music.cue.org.ui.theme.BluePrimary
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SongListItem(
     index: Int,
     song: Song,
     isPlaying: Boolean,
     musicIconPainter: Painter,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .background(
+                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                else Color.Transparent
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = (index + 1).toString(),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(28.dp),
-            textAlign = TextAlign.End
-        )
-        
+        if (isSelectionMode) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onClick() },
+                modifier = Modifier.size(28.dp)
+            )
+        } else {
+            Text(
+                text = (index + 1).toString(),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(28.dp),
+                textAlign = TextAlign.End
+            )
+        }
+
         Spacer(modifier = Modifier.width(12.dp))
 
         val context = LocalContext.current
@@ -70,13 +95,20 @@ fun SongListItem(
         Spacer(modifier = Modifier.width(12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = song.title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (isPlaying) MaterialTheme.colorScheme.primary else Color.Unspecified,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = song.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (isPlaying) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (song.isLossless) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    SqBadge()
+                }
+            }
             Text(
                 text = song.artist,
                 style = MaterialTheme.typography.bodySmall,
@@ -86,8 +118,27 @@ fun SongListItem(
             )
         }
 
-        if (isPlaying) {
+        if (isPlaying && !isSelectionMode) {
             NowPlayingAnimation()
         }
+    }
+}
+
+@Composable
+private fun SqBadge() {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(BluePrimary.copy(alpha = 0.16f))
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "SQ",
+            color = BluePrimary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            lineHeight = 12.sp
+        )
     }
 }

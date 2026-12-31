@@ -4,7 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +34,8 @@ fun GroupListItem(
     personIconPainter: Painter,
     folderIconPainter: Painter,
     musicIconPainter: Painter,
+    playlistIconPainter: Painter? = null,
+    onDelete: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -54,9 +59,10 @@ fun GroupListItem(
         val iconPainter = when (tab) {
             HomeTab.Artists -> personIconPainter
             HomeTab.Folders -> folderIconPainter
+            HomeTab.Playlists -> playlistIconPainter ?: musicIconPainter
             else -> musicIconPainter
         }
-        
+
         Box(
             modifier = Modifier
                 .size(48.dp)
@@ -96,11 +102,28 @@ fun GroupListItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            val subtitleText = if (item.subtitle.isNotBlank()) {
+                "${item.songCount} songs • ${item.subtitle}"
+            } else {
+                "${item.songCount} songs"
+            }
             Text(
-                text = "${item.songCount} songs",
+                text = subtitleText,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
+        }
+
+        if (onDelete != null) {
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Delete playlist",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
