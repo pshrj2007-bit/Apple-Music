@@ -483,12 +483,17 @@ private fun Header(title: String, onBack: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onBack) {
-            Icon(CueIcons.ArrowBack, contentDescription = "Back")
+            Icon(
+                CueIcons.ArrowBack,
+                contentDescription = "Back",
+                tint = MaterialTheme.colorScheme.onBackground
+            )
         }
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(start = 8.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -510,11 +515,16 @@ private fun SelectionHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onClose) {
-            Icon(Icons.Default.Close, contentDescription = "Cancel selection")
+            Icon(
+                Icons.Default.Close,
+                contentDescription = "Cancel selection",
+                tint = MaterialTheme.colorScheme.onBackground
+            )
         }
         Text(
             text = "$selectedCount selected",
             style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier
                 .weight(1f)
                 .padding(start = 4.dp),

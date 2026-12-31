@@ -99,6 +99,7 @@ fun GroupListItem(
             Text(
                 text = item.name,
                 style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

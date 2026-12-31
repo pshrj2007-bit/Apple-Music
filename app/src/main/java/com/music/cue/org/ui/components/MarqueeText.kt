@@ -34,17 +34,19 @@ fun MarqueeText(
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
             .drawWithContent {
                 drawContent()
-                val fadePx = fadeEdgeWidth.toPx().coerceAtMost(size.width / 3f)
-                val fraction = if (size.width > 0f) (fadePx / size.width).coerceIn(0.01f, 0.25f) else 0.05f
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        0.0f to Color.Transparent,
-                        fraction to Color.Black,
-                        (1f - fraction) to Color.Black,
-                        1.0f to Color.Transparent
-                    ),
-                    blendMode = BlendMode.DstIn
-                )
+                if (size.width > 0f) {
+                    val fadePx = fadeEdgeWidth.toPx().coerceAtMost(size.width / 3f)
+                    val fraction = (fadePx / size.width).coerceIn(0.01f, 0.25f)
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0.0f to Color.Transparent,
+                            fraction to Color.Black,
+                            (1f - fraction) to Color.Black,
+                            1.0f to Color.Transparent
+                        ),
+                        blendMode = BlendMode.DstIn
+                    )
+                }
             }
     } else {
         Modifier

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,45 +82,50 @@ class MainActivity : ComponentActivity() {
             }
 
             CueTheme(darkTheme = useDarkTheme) {
-                var showSplashScreen by remember { mutableStateOf(savedInstanceState == null) }
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                    contentColor = MaterialTheme.colorScheme.onBackground
+                ) {
+                    var showSplashScreen by remember { mutableStateOf(savedInstanceState == null) }
 
-                if (showSplashScreen) {
-                    SplashScreen(onAnimationFinished = {
-                        showSplashScreen = false
-                    })
-                } else {
-                    val selectedMainTab by homeScreenViewModel.selectedMainTab.collectAsState()
-                    val allSongs by homeScreenViewModel.allSongs.collectAsState()
-                    val songsTab by homeScreenViewModel.songsTab.collectAsState()
-                    val foldersTab by homeScreenViewModel.foldersTab.collectAsState()
-                    val playlistsTab by homeScreenViewModel.playlistsTab.collectAsState()
-                    val albumsTab by homeScreenViewModel.albumsTab.collectAsState()
-                    val artistsTab by homeScreenViewModel.artistsTab.collectAsState()
-                    val recentlyAdded by homeScreenViewModel.recentlyAddedSongs.collectAsState()
-                    val recentlyPlayed by homeScreenViewModel.recentlyPlayedSongs.collectAsState()
-                    val favoriteIds by homeScreenViewModel.favoriteIds.collectAsState()
-                    val searchQuery by homeScreenViewModel.searchQuery.collectAsState()
-                    val sortOrder by homeScreenViewModel.sortOrder.collectAsState()
+                    if (showSplashScreen) {
+                        SplashScreen(onAnimationFinished = {
+                            showSplashScreen = false
+                        })
+                    } else {
+                        val selectedMainTab by homeScreenViewModel.selectedMainTab.collectAsState()
+                        val allSongs by homeScreenViewModel.allSongs.collectAsState()
+                        val songsTab by homeScreenViewModel.songsTab.collectAsState()
+                        val foldersTab by homeScreenViewModel.foldersTab.collectAsState()
+                        val playlistsTab by homeScreenViewModel.playlistsTab.collectAsState()
+                        val albumsTab by homeScreenViewModel.albumsTab.collectAsState()
+                        val artistsTab by homeScreenViewModel.artistsTab.collectAsState()
+                        val recentlyAdded by homeScreenViewModel.recentlyAddedSongs.collectAsState()
+                        val recentlyPlayed by homeScreenViewModel.recentlyPlayedSongs.collectAsState()
+                        val favoriteIds by homeScreenViewModel.favoriteIds.collectAsState()
+                        val searchQuery by homeScreenViewModel.searchQuery.collectAsState()
+                        val sortOrder by homeScreenViewModel.sortOrder.collectAsState()
 
-                    val playbackQueue by homeScreenViewModel.playbackQueue.collectAsState()
-                    val playbackSourceLabel by homeScreenViewModel.playbackSourceLabel.collectAsState()
-                    val selectedSong by homeScreenViewModel.selectedSong.collectAsState()
-                    val isPlaying by homeScreenViewModel.isPlaying.collectAsState()
-                    val shuffleEnabled by homeScreenViewModel.shuffleEnabled.collectAsState()
-                    val repeatMode by homeScreenViewModel.repeatMode.collectAsState()
-                    val currentPosition by homeScreenViewModel.currentPosition.collectAsState()
-                    val duration by homeScreenViewModel.duration.collectAsState()
-                    val currentAudioQuality by homeScreenViewModel.currentAudioQuality.collectAsState()
-                    val currentLyrics by homeScreenViewModel.currentLyrics.collectAsState()
+                        val playbackQueue by homeScreenViewModel.playbackQueue.collectAsState()
+                        val playbackSourceLabel by homeScreenViewModel.playbackSourceLabel.collectAsState()
+                        val selectedSong by homeScreenViewModel.selectedSong.collectAsState()
+                        val isPlaying by homeScreenViewModel.isPlaying.collectAsState()
+                        val shuffleEnabled by homeScreenViewModel.shuffleEnabled.collectAsState()
+                        val repeatMode by homeScreenViewModel.repeatMode.collectAsState()
+                        val currentPosition by homeScreenViewModel.currentPosition.collectAsState()
+                        val duration by homeScreenViewModel.duration.collectAsState()
+                        val currentAudioQuality by homeScreenViewModel.currentAudioQuality.collectAsState()
+                        val currentLyrics by homeScreenViewModel.currentLyrics.collectAsState()
 
-                    val hasMiniPlayer = selectedSong != null
-                    val sharedBottomPadding = DockLayoutDefaults.listBottomPadding(hasMiniPlayer = hasMiniPlayer)
+                        val hasMiniPlayer = selectedSong != null
+                        val sharedBottomPadding = DockLayoutDefaults.listBottomPadding(hasMiniPlayer = hasMiniPlayer)
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.background)
-                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                        ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -270,6 +276,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                }
                 }
             }
         }

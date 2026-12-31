@@ -333,7 +333,8 @@ fun ExpandingPlayer(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .padding(horizontal = 22.dp)
+                                    .padding(horizontal = 28.dp)
+                                    .padding(bottom = 1.dp)
                                     .height(2.dp),
                                 clipShape = RoundedCornerShape(1.dp)
                             )
