@@ -12,9 +12,11 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -91,9 +93,7 @@ fun ExpandingPlayer(
 
     val collapsedHeightPx = with(density) { DockLayoutDefaults.MiniPlayerHeight.toPx() }
     val bottomMarginPx = with(density) { DockLayoutDefaults.MiniPlayerBottomOffset.toPx() }
-    val navInsetBottomPx = with(density) {
-        androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(density).toFloat()
-    }
+    val navInsetBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
 
     var containerHeightPx by remember { mutableFloatStateOf(0f) }
 
