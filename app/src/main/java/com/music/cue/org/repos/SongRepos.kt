@@ -23,6 +23,8 @@ class SongRepos(private val context: Context) {
             add(MediaStore.Audio.Media.ALBUM_ID)
             add(MediaStore.Audio.Media.DATA)
             add(MediaStore.Audio.Media.DISPLAY_NAME)
+            add(MediaStore.Audio.Media.DATE_ADDED)
+            add(MediaStore.Audio.Media.SIZE)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 add(MediaStore.Audio.Media.RELATIVE_PATH)
             }
@@ -43,6 +45,8 @@ class SongRepos(private val context: Context) {
             val albumIdColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
             val dataColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
             val displayNameColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+            val dateAddedColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+            val sizeColumn = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
             val relativePathColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
             } else {
@@ -58,6 +62,8 @@ class SongRepos(private val context: Context) {
                 val albumId = cursor.getLong(albumIdColumn)
                 val data = if (dataColumn >= 0) cursor.getString(dataColumn) else null
                 val displayName = if (displayNameColumn >= 0) cursor.getString(displayNameColumn) else null
+                val dateAdded = if (dateAddedColumn >= 0) cursor.getLong(dateAddedColumn) else 0L
+                val sizeBytes = if (sizeColumn >= 0) cursor.getLong(sizeColumn) else 0L
                 val relativePath = if (relativePathColumn >= 0) cursor.getString(relativePathColumn) else null
 
                 val rawFolderPath = if (!data.isNullOrBlank()) {
@@ -90,7 +96,10 @@ class SongRepos(private val context: Context) {
                         folderName = folderName,
                         folderPath = folderPath,
                         fileExtension = fileExtension,
-                        isLossless = isLossless
+                        isLossless = isLossless,
+                        filePath = data.orEmpty(),
+                        dateAdded = dateAdded,
+                        sizeBytes = sizeBytes
                     )
                 )
             }

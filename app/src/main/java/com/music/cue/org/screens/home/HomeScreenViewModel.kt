@@ -3,6 +3,7 @@ package com.music.cue.org.screens.home
 import android.content.ComponentName
 import android.content.Context
 import androidx.compose.runtime.Immutable
+import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -10,23 +11,50 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.music.cue.org.data.AudioQualityInfo
 import com.music.cue.org.data.Song
 import com.music.cue.org.playback.PlaybackService
 import com.music.cue.org.repos.SongRepos
+import com.music.cue.org.utils.AudioMetadataInspector
+import com.music.cue.org.utils.LrcParser
+import com.music.cue.org.utils.LyricLine
 import com.music.cue.org.utils.UserPrefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
-import androidx.core.net.toUri
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+enum class MainTab {
+    Home, New, Playlists, Library, Search
+}
 
 enum class HomeTab {
     Songs, Folders, Playlists, Albums, Artists
+}
+
+enum class ThemeMode(val key: String, val label: String) {
+    Dark("dark", "OLED Dark"),
+    Light("light", "Light"),
+    System("system", "System");
+
+    companion object {
+        fun fromKey(key: String): ThemeMode = entries.firstOrNull { it.key == key } ?: Dark
+    }
+}
+
+enum class SortOrder(val key: String, val label: String) {
+    Title("title", "Title"),
+    Artist("artist", "Artist"),
+    DateAdded("date_added", "Recently Added");
+
+    companion object {
+        fun fromKey(key: String): SortOrder = entries.firstOrNull { it.key == key } ?: Title
+    }
 }
 
 @Immutable
@@ -43,12 +71,22 @@ class HomeScreenViewModel(
     private val userPrefs: UserPrefs
 ) : ViewModel() {
     private val _allSongs = MutableStateFlow<List<Song>>(emptyList())
+    val allSongs: StateFlow<List<Song>> = _allSongs.asStateFlow()
 
     private var rawSongsTab: List<Song> = emptyList()
     private var rawArtistsTab: List<GroupedItem> = emptyList()
     private var rawAlbumsTab: List<GroupedItem> = emptyList()
     private var rawFoldersTab: List<GroupedItem> = emptyList()
     private var rawPlaylistsTab: List<GroupedItem> = emptyList()
+
+    private val _selectedMainTab = MutableStateFlow(MainTab.Home)
+    val selectedMainTab: StateFlow<MainTab> = _selectedMainTab.asStateFlow()
+
+    private val _themeMode = MutableStateFlow(ThemeMode.fromKey(userPrefs.getThemeMode()))
+    val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    private val _sortOrder = MutableStateFlow(SortOrder.fromKey(userPrefs.getSortOrder()))
+    val sortOrder: StateFlow<SortOrder> = _sortOrder.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -68,6 +106,15 @@ class HomeScreenViewModel(
     private val _playlistsTab = MutableStateFlow<List<GroupedItem>>(emptyList())
     val playlistsTab: StateFlow<List<GroupedItem>> = _playlistsTab.asStateFlow()
 
+    private val _recentlyAddedSongs = MutableStateFlow<List<Song>>(emptyList())
+    val recentlyAddedSongs: StateFlow<List<Song>> = _recentlyAddedSongs.asStateFlow()
+
+    private val _recentlyPlayedSongs = MutableStateFlow<List<Song>>(emptyList())
+    val recentlyPlayedSongs: StateFlow<List<Song>> = _recentlyPlayedSongs.asStateFlow()
+
+    private val _favoriteIds = MutableStateFlow<Set<Long>>(userPrefs.getFavoriteIds())
+    val favoriteIds: StateFlow<Set<Long>> = _favoriteIds.asStateFlow()
+
     private val _playlists = MutableStateFlow<Map<String, List<Long>>>(emptyMap())
     val playlists: StateFlow<Map<String, List<Long>>> = _playlists.asStateFlow()
 
@@ -76,6 +123,9 @@ class HomeScreenViewModel(
 
     private val _playbackQueue = MutableStateFlow<List<Song>>(emptyList())
     val playbackQueue: StateFlow<List<Song>> = _playbackQueue.asStateFlow()
+
+    private val _playbackSourceLabel = MutableStateFlow("Library")
+    val playbackSourceLabel: StateFlow<String> = _playbackSourceLabel.asStateFlow()
 
     private val _selectedGroup = MutableStateFlow<String?>(null)
     val selectedGroup: StateFlow<String?> = _selectedGroup.asStateFlow()
@@ -88,9 +138,6 @@ class HomeScreenViewModel(
     private val _selectedSongIds = MutableStateFlow<Set<Long>>(emptySet())
     val selectedSongIds: StateFlow<Set<Long>> = _selectedSongIds.asStateFlow()
 
-    private val _alphabetMap = MutableStateFlow<Map<Char, Int>>(emptyMap())
-    val alphabetMap: StateFlow<Map<Char, Int>> = _alphabetMap.asStateFlow()
-
     private val _selectedTab = MutableStateFlow(HomeTab.Songs)
     val selectedTab: StateFlow<HomeTab> = _selectedTab.asStateFlow()
 
@@ -100,57 +147,92 @@ class HomeScreenViewModel(
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
+    private val _shuffleEnabled = MutableStateFlow(false)
+    val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
+
+    private val _repeatMode = MutableStateFlow(Player.REPEAT_MODE_OFF)
+    val repeatMode: StateFlow<Int> = _repeatMode.asStateFlow()
+
     private val _currentPosition = MutableStateFlow(0L)
     val currentPosition: StateFlow<Long> = _currentPosition.asStateFlow()
 
     private val _duration = MutableStateFlow(0L)
     val duration: StateFlow<Long> = _duration.asStateFlow()
 
+    private val _currentAudioQuality = MutableStateFlow<AudioQualityInfo?>(null)
+    val currentAudioQuality: StateFlow<AudioQualityInfo?> = _currentAudioQuality.asStateFlow()
+
+    private val _currentLyrics = MutableStateFlow<List<LyricLine>>(emptyList())
+    val currentLyrics: StateFlow<List<LyricLine>> = _currentLyrics.asStateFlow()
+
     private val alacCache = mutableMapOf<Long, Boolean>()
+    private val qualityCache = mutableMapOf<Long, AudioQualityInfo>()
+    private val lyricsCache = mutableMapOf<Long, List<LyricLine>>()
+    private var appContext: Context? = null
     private var mediaController: MediaController? = null
     private var progressJob: Job? = null
     private var alacDetectionJob: Job? = null
+    private var inspectSongJob: Job? = null
 
     init {
         refreshSongs()
     }
 
     fun initController(context: Context) {
+        appContext = context.applicationContext
         val sessionToken = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         viewModelScope.launch {
             mediaController = MediaController.Builder(context, sessionToken).buildAsync().await()
-            mediaController?.addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    _isPlaying.value = isPlaying
-                    if (isPlaying) {
-                        startProgressUpdate()
+            mediaController?.let { controller ->
+                _shuffleEnabled.value = controller.shuffleModeEnabled
+                _repeatMode.value = controller.repeatMode
+                controller.addListener(object : Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        _isPlaying.value = isPlaying
+                        if (isPlaying) {
+                            startProgressUpdate()
+                        }
                     }
-                }
 
-                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    val currentSong = _allSongs.value.find { it.contentUri == mediaItem?.mediaId }
-                    if (currentSong != null) {
-                        _selectedSong.value = currentSong
-                        userPrefs.saveLastSongId(currentSong.id)
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        val currentSong = _allSongs.value.find { it.contentUri == mediaItem?.mediaId }
+                        if (currentSong != null) {
+                            _selectedSong.value = currentSong
+                            userPrefs.saveLastSongId(currentSong.id)
+                            recordRecentlyPlayed(currentSong.id)
+                            inspectTrackAsync(currentSong)
+                        }
+                        _duration.value = controller.duration.coerceAtLeast(0L)
                     }
-                    _duration.value = mediaController?.duration?.coerceAtLeast(0L) ?: 0L
-                }
 
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_READY) {
-                        _duration.value = mediaController?.duration?.coerceAtLeast(0L) ?: 0L
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_READY) {
+                            _duration.value = controller.duration.coerceAtLeast(0L)
+                        }
                     }
-                }
-            })
+
+                    override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                        _shuffleEnabled.value = shuffleModeEnabled
+                    }
+
+                    override fun onRepeatModeChanged(repeatMode: Int) {
+                        _repeatMode.value = repeatMode
+                    }
+                })
+            }
 
             _selectedSong.value?.let { song ->
-                val mediaItem = MediaItem.Builder()
-                    .setMediaId(song.contentUri)
-                    .setUri(song.contentUri.toUri())
-                    .build()
-                mediaController?.setMediaItem(mediaItem)
-                mediaController?.seekTo(userPrefs.getLastPosition())
+                val queue = _playbackQueue.value.ifEmpty { listOf(song) }
+                val mediaItems = queue.map { s ->
+                    MediaItem.Builder()
+                        .setMediaId(s.contentUri)
+                        .setUri(s.contentUri.toUri())
+                        .build()
+                }
+                val startIndex = queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                mediaController?.setMediaItems(mediaItems, startIndex, userPrefs.getLastPosition())
                 mediaController?.prepare()
+                inspectTrackAsync(song)
             }
         }
     }
@@ -172,6 +254,98 @@ class HomeScreenViewModel(
         _currentPosition.value = position
     }
 
+    fun onMainTabSelected(tab: MainTab) {
+        if (tab != MainTab.Library) {
+            clearSelection()
+        }
+        _selectedMainTab.value = tab
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        _themeMode.value = mode
+        userPrefs.saveThemeMode(mode.key)
+    }
+
+    fun setSortOrder(order: SortOrder) {
+        _sortOrder.value = order
+        userPrefs.saveSortOrder(order.key)
+        viewModelScope.launch {
+            val all = _allSongs.value
+            val sorted = withContext(Dispatchers.Default) {
+                sortSongs(all, order)
+            }
+            rawSongsTab = sorted
+            applySearchFilters()
+            updateDisplay()
+        }
+    }
+
+    private fun sortSongs(songs: List<Song>, order: SortOrder): List<Song> {
+        return when (order) {
+            SortOrder.Title -> songs.sortedBy { it.title.lowercase() }
+            SortOrder.Artist -> songs.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
+            SortOrder.DateAdded -> songs.sortedByDescending { it.dateAdded }
+        }
+    }
+
+    fun toggleFavorite(songId: Long) {
+        _favoriteIds.value = userPrefs.toggleFavorite(songId)
+    }
+
+    fun toggleShuffle() {
+        val controller = mediaController ?: return
+        val target = !controller.shuffleModeEnabled
+        controller.shuffleModeEnabled = target
+        _shuffleEnabled.value = target
+    }
+
+    fun cycleRepeatMode() {
+        val controller = mediaController ?: return
+        val next = when (controller.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        controller.repeatMode = next
+        _repeatMode.value = next
+    }
+
+    fun playShuffled(songs: List<Song>, sourceLabel: String) {
+        if (songs.isEmpty()) return
+        val first = songs.random()
+        _playbackSourceLabel.value = sourceLabel
+        mediaController?.shuffleModeEnabled = true
+        _shuffleEnabled.value = true
+        onSongSelected(first, customQueue = songs, sourceLabel = sourceLabel)
+    }
+
+    fun openLibraryGroup(tab: HomeTab, groupName: String, groupKey: String = groupName) {
+        _selectedMainTab.value = MainTab.Library
+        _selectedTab.value = tab
+        _selectedGroup.value = groupName
+        selectedGroupKey = groupKey
+        clearSelection()
+        updateDisplay()
+    }
+
+    fun addSingleSongToPlaylist(songId: Long, playlistName: String) {
+        if (userPrefs.addSongsToPlaylist(playlistName, listOf(songId))) {
+            loadPlaylists()
+            if (_selectedTab.value == HomeTab.Playlists && selectedGroupKey == playlistName) {
+                updateDisplay()
+            }
+        }
+    }
+
+    fun createPlaylistAndAddSong(songId: Long, playlistName: String): Boolean {
+        val trimmed = playlistName.trim()
+        if (trimmed.isEmpty()) return false
+        userPrefs.createPlaylist(trimmed)
+        userPrefs.addSongsToPlaylist(trimmed, listOf(songId))
+        loadPlaylists()
+        return true
+    }
+
     fun refreshSongs() {
         viewModelScope.launch {
             val rawSongs = withContext(Dispatchers.IO) {
@@ -183,13 +357,20 @@ class HomeScreenViewModel(
             }
             _allSongs.value = allSongs
 
+            val order = _sortOrder.value
             withContext(Dispatchers.Default) {
-                val songsSorted = allSongs.sortedBy { it.title.lowercase() }
+                val songsSorted = sortSongs(allSongs, order)
+                val recentlyAdded = allSongs.sortedByDescending { it.dateAdded }
                 val artists = allSongs.groupBy { it.artist }.map {
                     GroupedItem(it.key, it.value.size, it.value.firstOrNull()?.albumArtUri)
                 }.sortedBy { it.name.lowercase() }
                 val albums = allSongs.groupBy { it.album }.map {
-                    GroupedItem(it.key, it.value.size, it.value.firstOrNull()?.albumArtUri)
+                    GroupedItem(
+                        name = it.key,
+                        songCount = it.value.size,
+                        artworkUri = it.value.firstOrNull()?.albumArtUri,
+                        subtitle = it.value.firstOrNull()?.artist.orEmpty()
+                    )
                 }.sortedBy { it.name.lowercase() }
                 val folders = allSongs.groupBy { it.folderPath }.map { (path, groupSongs) ->
                     val name = groupSongs.firstOrNull()?.folderName ?: "Unknown"
@@ -207,8 +388,10 @@ class HomeScreenViewModel(
                 rawArtistsTab = artists
                 rawAlbumsTab = albums
                 rawFoldersTab = folders
+                _recentlyAddedSongs.value = recentlyAdded
             }
 
+            updateRecentlyPlayed(allSongs)
             loadPlaylists(allSongs)
             applySearchFilters()
             detectAlacTracksAsync(allSongs)
@@ -222,6 +405,7 @@ class HomeScreenViewModel(
                     _duration.value = lastSong.durationMs
                     val lastPos = userPrefs.getLastPosition()
                     _currentPosition.value = lastPos
+                    inspectTrackAsync(lastSong)
 
                     val mediaItems = rawSongsTab.map { s ->
                         MediaItem.Builder()
@@ -242,6 +426,45 @@ class HomeScreenViewModel(
         }
     }
 
+    private fun recordRecentlyPlayed(songId: Long) {
+        val ids = userPrefs.addRecentlyPlayed(songId)
+        val songMap = _allSongs.value.associateBy { it.id }
+        val resolved = ids.mapNotNull { songMap[it] }
+        _recentlyPlayedSongs.value = resolved
+    }
+
+    private fun updateRecentlyPlayed(songs: List<Song>) {
+        val ids = userPrefs.getRecentlyPlayed()
+        val songMap = songs.associateBy { it.id }
+        _recentlyPlayedSongs.value = ids.mapNotNull { songMap[it] }
+    }
+
+    private fun inspectTrackAsync(song: Song) {
+        inspectSongJob?.cancel()
+        val cachedQuality = qualityCache[song.id]
+        val cachedLyrics = lyricsCache[song.id]
+        if (cachedQuality != null) {
+            _currentAudioQuality.value = cachedQuality
+        }
+        if (cachedLyrics != null) {
+            _currentLyrics.value = cachedLyrics
+        }
+
+        val ctx = appContext ?: return
+        inspectSongJob = viewModelScope.launch(Dispatchers.IO) {
+            val quality = cachedQuality ?: AudioMetadataInspector.inspect(ctx, song).also {
+                qualityCache[song.id] = it
+            }
+            val lyrics = cachedLyrics ?: LrcParser.loadForAudioPath(song.filePath).also {
+                lyricsCache[song.id] = it
+            }
+            if (_selectedSong.value?.id == song.id) {
+                _currentAudioQuality.value = quality
+                _currentLyrics.value = lyrics
+            }
+        }
+    }
+
     private fun detectAlacTracksAsync(songs: List<Song>) {
         alacDetectionJob?.cancel()
         val m4aCandidates = songs.filter {
@@ -259,10 +482,9 @@ class HomeScreenViewModel(
                 }
             }
             if (detectedAlacIds.isNotEmpty()) {
-                val updatedAll = _allSongs.value.map { s ->
+                _allSongs.value = _allSongs.value.map { s ->
                     if (s.id in detectedAlacIds) s.copy(isLossless = true) else s
                 }
-                _allSongs.value = updatedAll
                 rawSongsTab = rawSongsTab.map { s ->
                     if (s.id in detectedAlacIds) s.copy(isLossless = true) else s
                 }
@@ -271,6 +493,20 @@ class HomeScreenViewModel(
                 }
                 _displaySongs.value = _displaySongs.value.map { s ->
                     if (s.id in detectedAlacIds) s.copy(isLossless = true) else s
+                }
+                _recentlyAddedSongs.value = _recentlyAddedSongs.value.map { s ->
+                    if (s.id in detectedAlacIds) s.copy(isLossless = true) else s
+                }
+                _recentlyPlayedSongs.value = _recentlyPlayedSongs.value.map { s ->
+                    if (s.id in detectedAlacIds) s.copy(isLossless = true) else s
+                }
+                _selectedSong.value?.let { current ->
+                    if (current.id in detectedAlacIds) {
+                        val updated = current.copy(isLossless = true)
+                        _selectedSong.value = updated
+                        qualityCache.remove(updated.id)
+                        inspectTrackAsync(updated)
+                    }
                 }
             }
         }
@@ -328,7 +564,8 @@ class HomeScreenViewModel(
                 item.name.lowercase().contains(q)
             }
             _albumsTab.value = rawAlbumsTab.filter { item ->
-                item.name.lowercase().contains(q)
+                item.name.lowercase().contains(q) ||
+                    item.subtitle.lowercase().contains(q)
             }
             _artistsTab.value = rawArtistsTab.filter { item ->
                 item.name.lowercase().contains(q)
@@ -437,20 +674,21 @@ class HomeScreenViewModel(
         val all = _allSongs.value
         val currentPlaylists = _playlists.value
         val q = _searchQuery.value.trim().lowercase()
+        val order = _sortOrder.value
 
         viewModelScope.launch {
             if (group != null && groupKey != null) {
                 val filtered = withContext(Dispatchers.Default) {
                     val base = when (tab) {
-                        HomeTab.Artists -> all.filter { it.artist == group }.sortedBy { it.title.lowercase() }
-                        HomeTab.Albums -> all.filter { it.album == group }.sortedBy { it.title.lowercase() }
-                        HomeTab.Folders -> all.filter { it.folderPath == groupKey }.sortedBy { it.title.lowercase() }
+                        HomeTab.Artists -> sortSongs(all.filter { it.artist == group }, order)
+                        HomeTab.Albums -> sortSongs(all.filter { it.album == group }, order)
+                        HomeTab.Folders -> sortSongs(all.filter { it.folderPath == groupKey }, order)
                         HomeTab.Playlists -> {
                             val ids = currentPlaylists[groupKey].orEmpty()
                             val songMap = all.associateBy { it.id }
                             ids.mapNotNull { songMap[it] }
                         }
-                        else -> all.sortedBy { it.title.lowercase() }
+                        else -> sortSongs(all, order)
                     }
                     if (q.isEmpty()) {
                         base
@@ -462,74 +700,45 @@ class HomeScreenViewModel(
                         }
                     }
                 }
-
                 _displaySongs.value = filtered
-                updateAlphabetMap(filtered)
             } else {
-                when (tab) {
-                    HomeTab.Songs -> updateAlphabetMap(_songsTab.value)
-                    HomeTab.Artists -> updateAlphabetMapForGroups(_artistsTab.value)
-                    HomeTab.Albums -> updateAlphabetMapForGroups(_albumsTab.value)
-                    HomeTab.Folders -> updateAlphabetMapForGroups(_foldersTab.value)
-                    HomeTab.Playlists -> updateAlphabetMapForGroups(_playlistsTab.value)
-                }
-
-                if (tab == HomeTab.Songs) {
-                    _displaySongs.value = _songsTab.value
-                } else {
-                    _displaySongs.value = emptyList()
-                }
+                _displaySongs.value = if (tab == HomeTab.Songs) _songsTab.value else emptyList()
             }
         }
     }
 
-    private fun updateAlphabetMap(songs: List<Song>) {
-        viewModelScope.launch {
-            val map = withContext(Dispatchers.Default) {
-                songs.mapIndexed { index, song ->
-                    val char = song.title.firstOrNull()?.uppercaseChar() ?: '#'
-                    char to index
-                }.distinctBy { it.first }.toMap()
-            }
-            _alphabetMap.value = map
-        }
-    }
-
-    private fun updateAlphabetMapForGroups(groups: List<GroupedItem>) {
-        viewModelScope.launch {
-            val map = withContext(Dispatchers.Default) {
-                groups.mapIndexed { index, group ->
-                    val char = group.name.firstOrNull()?.uppercaseChar() ?: '#'
-                    char to index
-                }.distinctBy { it.first }.toMap()
-            }
-            _alphabetMap.value = map
-        }
-    }
-
-    fun onSongSelected(song: Song) {
+    fun onSongSelected(
+        song: Song,
+        customQueue: List<Song>? = null,
+        sourceLabel: String? = null
+    ) {
         _selectedSong.value = song
         userPrefs.saveLastSongId(song.id)
-        
-        val currentQueue = _displaySongs.value
+        recordRecentlyPlayed(song.id)
+        inspectTrackAsync(song)
+
+        val resolvedSource = sourceLabel ?: _selectedGroup.value ?: "Library"
+        _playbackSourceLabel.value = resolvedSource
+
+        val currentQueue = (customQueue ?: _displaySongs.value).ifEmpty { _allSongs.value.ifEmpty { listOf(song) } }
         _playbackQueue.value = currentQueue
 
         mediaController?.let { controller ->
             val index = currentQueue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-            
-            // Check if the current song is already the one selected to avoid redundant loading
+
             val currentMediaId = controller.currentMediaItem?.mediaId
-            if (currentMediaId == song.contentUri) {
+            if (currentMediaId == song.contentUri && customQueue == null) {
                 if (!controller.isPlaying) controller.play()
                 return
             }
 
-            // Check if the song is already in the current playlist
             var foundIndex = -1
-            for (i in 0 until controller.mediaItemCount) {
-                if (controller.getMediaItemAt(i).mediaId == song.contentUri) {
-                    foundIndex = i
-                    break
+            if (customQueue == null) {
+                for (i in 0 until controller.mediaItemCount) {
+                    if (controller.getMediaItemAt(i).mediaId == song.contentUri) {
+                        foundIndex = i
+                        break
+                    }
                 }
             }
 

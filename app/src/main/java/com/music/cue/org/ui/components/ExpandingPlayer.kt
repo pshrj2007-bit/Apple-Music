@@ -1,25 +1,37 @@
 package com.music.cue.org.ui.components
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -28,72 +40,75 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.music.cue.org.data.AudioQualityInfo
 import com.music.cue.org.data.Song
-import kotlin.math.roundToInt
+import com.music.cue.org.utils.LyricLine
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExpandingPlayer(
     song: Song?,
     songs: List<Song>,
+    sourceLabel: String,
     isPlaying: Boolean,
+    isFavorite: Boolean,
+    shuffleEnabled: Boolean,
+    repeatMode: Int,
     currentPosition: Long,
     duration: Long,
+    audioQuality: AudioQualityInfo?,
+    lyrics: List<LyricLine>,
+    playlists: List<String>,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onSeek: (Long) -> Unit,
     onSongSelected: (Song) -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onAddToPlaylist: (Long, String) -> Unit,
+    onCreatePlaylistAndAdd: (Long, String) -> Boolean,
+    onGoToAlbum: (Song) -> Unit,
+    onGoToArtist: (Song) -> Unit,
+    onGoToFolder: (Song) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (song == null) return
 
-    val configuration = LocalConfiguration.current
+    val context = LocalContext.current
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
-    val isDark = isSystemInDarkTheme()
-    val glassColors = remember(isDark) { LiquidGlassDefaults.colors(isDark = isDark, emphasized = true) }
+    val glassColors = remember { LiquidGlassDefaults.colors(isDark = true, emphasized = true) }
 
-    val collapsedHeight = 64.dp
-    val collapsedHeightPx = with(density) { collapsedHeight.toPx() }
-    val bottomMargin = 12.dp
-    val bottomMarginPx = with(density) { bottomMargin.toPx() }
+    val collapsedHeightPx = with(density) { DockLayoutDefaults.MiniPlayerHeight.toPx() }
+    val bottomMarginPx = with(density) { DockLayoutDefaults.MiniPlayerBottomOffset.toPx() }
+    val navInsetBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
 
     var containerHeightPx by remember { mutableFloatStateOf(0f) }
 
-    val swipeLimit = remember(containerHeightPx) {
-        (containerHeightPx - collapsedHeightPx - bottomMarginPx).coerceAtLeast(0f)
+    val swipeLimit = remember(containerHeightPx, navInsetBottomPx) {
+        (containerHeightPx - collapsedHeightPx - bottomMarginPx - navInsetBottomPx).coerceAtLeast(0f)
     }
 
     val offset = remember { Animatable(2000f) }
     var isExpanded by remember { mutableStateOf(false) }
-    var isOffsetInitialized by remember { mutableStateOf(value = false) }
+    var isOffsetInitialized by remember { mutableStateOf(false) }
 
-    // Initialize Pager State
-    val initialPage = remember(song.id) { songs.indexOfFirst { it.id == song.id }.coerceAtLeast(0) }
-    val pagerState = rememberPagerState(initialPage = initialPage) { songs.size }
-
-    // Sync Pager with External Song Changes
-    LaunchedEffect(song.id) {
-        val index = songs.indexOfFirst { it.id == song.id }
-        if (index >= 0 && index != pagerState.currentPage) {
-            pagerState.scrollToPage(index)
-        }
-    }
-
-    // Sync External Song with Pager Changes
-    LaunchedEffect(key1 = pagerState.currentPage) {
-        if (songs.isNotEmpty() && (songs[pagerState.currentPage].id != song.id)) {
-            onSongSelected(songs[pagerState.currentPage])
-        }
-    }
+    var showSpecsSheet by remember { mutableStateOf(false) }
+    var showQueueSheet by remember { mutableStateOf(false) }
+    var showMoreSheet by remember { mutableStateOf(false) }
+    var showLyricsSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(swipeLimit) {
         if (swipeLimit > 0 && !isOffsetInitialized) {
@@ -105,48 +120,48 @@ fun ExpandingPlayer(
                     stiffness = Spring.StiffnessMediumLow
                 )
             )
+        } else if (isOffsetInitialized && !isExpanded) {
+            offset.snapTo(swipeLimit)
         }
     }
 
-    // Use derivedStateOf for values that change rapidly to avoid unnecessary recompositions
     val fractionState = remember(swipeLimit) {
         derivedStateOf {
             if (swipeLimit > 0) (1f - (offset.value / swipeLimit)).coerceIn(0f, 1f) else 1f
         }
     }
 
-    BackHandler(enabled = isExpanded) {
+    val collapsePlayer: () -> Unit = {
         isExpanded = false
         coroutineScope.launch {
             offset.animateTo(swipeLimit, spring(stiffness = Spring.StiffnessMediumLow))
         }
     }
 
+    BackHandler(enabled = isExpanded) {
+        collapsePlayer()
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .navigationBarsPadding()
             .onGloballyPositioned {
                 val height = it.size.height.toFloat()
                 if (containerHeightPx != height) containerHeightPx = height
             }
     ) {
         if (containerHeightPx > 0) {
-            val expandedColor = MaterialTheme.colorScheme.surface
-            val onCollapsedColor = MaterialTheme.colorScheme.onSurface
-            val onExpandedColor = MaterialTheme.colorScheme.onSurface
-
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .graphicsLayer {
                         translationY = offset.value
                         val f = fractionState.value
-                        val radiusDp = lerp(22f, 0f, f).dp
+                        val radiusDp = lerp(24f, 0f, f).dp
                         clip = f < 0.995f
                         shape = RoundedCornerShape(radiusDp)
                         shadowElevation = if (f < 0.995f) {
-                            with(density) { lerp(14f, 0f, f).dp.toPx() }
+                            with(density) { lerp(16f, 0f, f).dp.toPx() }
                         } else {
                             0f
                         }
@@ -155,20 +170,20 @@ fun ExpandingPlayer(
                     }
                     .drawBehind {
                         val f = fractionState.value
-                        val glassAlpha = (1f - (f / 0.6f)).coerceIn(0f, 1f)
-                        val radiusPx = lerp(22f, 0f, f).dp.toPx()
+                        val glassAlpha = (1f - (f / 0.55f)).coerceIn(0f, 1f)
+                        val radiusPx = lerp(24f, 0f, f).dp.toPx()
                         val corner = CornerRadius(radiusPx, radiusPx)
 
-                        // Opaque full-screen surface fades in smoothly as the player expands
-                        drawRect(color = expandedColor.copy(alpha = f))
+                        // Deep OLED base fades in smoothly as the sheet expands
+                        drawRect(color = Color(0xFF0A0A0D).copy(alpha = f))
 
-                        // Layered pure-Compose Liquid Glass chrome fades out cleanly during expand
+                        // Darker translucent OLED Liquid Glass chrome for collapsed mini-player pill
                         if (glassAlpha > 0.005f) {
                             drawRoundRect(
                                 brush = Brush.verticalGradient(
                                     colors = listOf(
-                                        glassColors.topFill.copy(alpha = glassColors.topFill.alpha * glassAlpha),
-                                        glassColors.bottomFill.copy(alpha = glassColors.bottomFill.alpha * glassAlpha)
+                                        Color(0xFF1C1C22).copy(alpha = 0.88f * glassAlpha),
+                                        Color(0xFF101014).copy(alpha = 0.92f * glassAlpha)
                                     )
                                 ),
                                 cornerRadius = corner
@@ -182,23 +197,7 @@ fun ExpandingPlayer(
                                 ),
                                 cornerRadius = corner
                             )
-
                             val borderPx = 1.dp.toPx()
-                            val innerPx = 0.75.dp.toPx()
-                            val insetInner = borderPx + innerPx / 2f
-                            if (size.width > insetInner * 2f && size.height > insetInner * 2f) {
-                                drawRoundRect(
-                                    color = glassColors.innerStroke.copy(alpha = glassColors.innerStroke.alpha * glassAlpha),
-                                    topLeft = Offset(insetInner, insetInner),
-                                    size = Size(size.width - insetInner * 2f, size.height - insetInner * 2f),
-                                    cornerRadius = CornerRadius(
-                                        (radiusPx - insetInner).coerceAtLeast(0f),
-                                        (radiusPx - insetInner).coerceAtLeast(0f)
-                                    ),
-                                    style = Stroke(width = innerPx)
-                                )
-                            }
-
                             val halfBorder = borderPx / 2f
                             drawRoundRect(
                                 brush = Brush.linearGradient(
@@ -225,14 +224,12 @@ fun ExpandingPlayer(
                     }
                     .layout { measurable, constraints ->
                         val f = fractionState.value
-                        val sideMargin = lerp(12f, 0f, f).dp.roundToPx()
+                        val sideMargin = lerp(16f, 0f, f).dp.roundToPx()
                         val w = (constraints.maxWidth - 2 * sideMargin).coerceAtLeast(0)
                         val h = lerp(collapsedHeightPx, containerHeightPx, f).roundToInt()
-
                         val placeable = measurable.measure(
                             androidx.compose.ui.unit.Constraints.fixed(w, h)
                         )
-
                         layout(constraints.maxWidth, h) {
                             placeable.place(sideMargin, 0)
                         }
@@ -244,9 +241,9 @@ fun ExpandingPlayer(
                         },
                         onDragStopped = { velocity ->
                             val targetValue = if (isExpanded) {
-                                if (velocity > 500 || offset.value > 20f) swipeLimit else 0f
+                                if (velocity > 500 || offset.value > 24f) swipeLimit else 0f
                             } else {
-                                if (velocity < -500 || offset.value < swipeLimit - 20f) 0f else swipeLimit
+                                if (velocity < -500 || offset.value < swipeLimit - 24f) 0f else swipeLimit
                             }
                             isExpanded = targetValue == 0f
                             coroutineScope.launch {
@@ -255,91 +252,179 @@ fun ExpandingPlayer(
                         }
                     )
                     .clickable(
+                        enabled = !isExpanded,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) {
-                        isExpanded = !isExpanded
+                        isExpanded = true
                         coroutineScope.launch {
-                            offset.animateTo(
-                                if (isExpanded) 0f else swipeLimit,
-                                spring(stiffness = Spring.StiffnessMediumLow)
-                            )
+                            offset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
                         }
                     }
             ) {
-                CompositionLocalProvider(
-                    LocalContentColor provides Color(
-                        red = lerp(onCollapsedColor.red, onExpandedColor.red, fractionState.value),
-                        green = lerp(onCollapsedColor.green, onExpandedColor.green, fractionState.value),
-                        blue = lerp(onCollapsedColor.blue, onExpandedColor.blue, fractionState.value),
-                        alpha = lerp(onCollapsedColor.alpha, onExpandedColor.alpha, fractionState.value)
-                    )
-                ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        HorizontalPager(
-                            state = pagerState,
-                            modifier = Modifier.fillMaxSize(),
-                            userScrollEnabled = true,
-                            beyondViewportPageCount = 1
-                        ) { pageIndex ->
-                            val currentSong = songs[pageIndex]
-                            val pageOffsetLambda = remember(pagerState, pageIndex) {
-                                { (pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    val f = fractionState.value
+
+                    // Dedicated full-bleed blurred background artwork layer (API 31+ blur only here)
+                    if (f > 0.04f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = ((f - 0.04f) / 0.6f).coerceIn(0f, 1f) }
+                        ) {
+                            if (song.albumArtUri != null) {
+                                val bgModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    Modifier
+                                        .fillMaxSize()
+                                        .blur(56.dp)
+                                } else {
+                                    Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer { alpha = 0.45f }
+                                }
+                                AsyncImage(
+                                    model = remember(song.albumArtUri) {
+                                        ImageRequest.Builder(context)
+                                            .data(song.albumArtUri)
+                                            .crossfade(true)
+                                            .size(256, 256)
+                                            .build()
+                                    },
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = bgModifier
+                                )
                             }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0.0f to Color.Black.copy(alpha = 0.46f),
+                                            0.45f to Color.Black.copy(alpha = 0.34f),
+                                            0.78f to Color.Black.copy(alpha = 0.62f),
+                                            1.0f to Color.Black.copy(alpha = 0.86f)
+                                        )
+                                    )
+                            )
+                        }
+                    }
 
-                            PlayerPageContent(
-                                song = currentSong,
-                                pageOffset = pageOffsetLambda,
-                                fraction = { fractionState.value },
-                                isPlaying = isPlaying && pageIndex == pagerState.currentPage,
-                                currentPosition = currentPosition,
-                                duration = duration,
+                    // Collapsed mini-player pill
+                    if (f < 0.72f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(DockLayoutDefaults.MiniPlayerHeight)
+                                .graphicsLayer {
+                                    alpha = (1f - (f / 0.55f)).coerceIn(0f, 1f)
+                                }
+                        ) {
+                            MiniPlayerContent(
+                                song = song,
+                                isPlaying = isPlaying,
                                 onTogglePlay = onTogglePlay,
-                                onNext = onNext,
-                                onPrevious = onPrevious,
-                                onSeek = onSeek,
-                                configuration = configuration,
-                                density = density
+                                onNext = onNext
                             )
-                        }
-
-                        val topBarAlpha by remember {
-                            derivedStateOf { ((fractionState.value - 0.5f) / 0.5f).coerceIn(0f, 1f) }
-                        }
-                        if (fractionState.value > 0.2f) {
-                            TopAppBar(
-                                title = { Text("Now Playing", style = MaterialTheme.typography.titleMedium) },
-                                navigationIcon = {
-                                    IconButton(onClick = {
-                                        isExpanded = false
-                                        coroutineScope.launch {
-                                            offset.animateTo(swipeLimit, spring(stiffness = Spring.StiffnessMediumLow))
-                                        }
-                                    }) {
-                                        Icon(Icons.Default.KeyboardArrowDown, null)
-                                    }
-                                },
-                                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                                modifier = Modifier.graphicsLayer { alpha = topBarAlpha }
-                            )
-                        }
-
-                        if (fractionState.value < 0.05f) {
                             CustomLinearProgressIndicator(
                                 progress = if (duration > 0) currentPosition.toFloat() / duration else 0f,
-                                progressColor = MaterialTheme.colorScheme.primary,
-                                backgroundColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
+                                progressColor = Color.White.copy(alpha = 0.88f),
+                                backgroundColor = Color.White.copy(alpha = 0.16f),
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp)
+                                    .padding(horizontal = 22.dp)
                                     .height(2.dp),
                                 clipShape = RoundedCornerShape(1.dp)
                             )
                         }
                     }
+
+                    // Full expanded Now Playing screen (razor sharp, never blurred)
+                    if (f > 0.25f) {
+                        PlayerPageContent(
+                            song = song,
+                            sourceLabel = sourceLabel,
+                            isPlaying = isPlaying,
+                            isFavorite = isFavorite,
+                            currentPosition = currentPosition,
+                            duration = duration,
+                            audioQuality = audioQuality,
+                            lyrics = lyrics,
+                            isLyricsSheetOpen = showLyricsSheet,
+                            onCollapse = collapsePlayer,
+                            onTogglePlay = onTogglePlay,
+                            onNext = onNext,
+                            onPrevious = onPrevious,
+                            onSeek = onSeek,
+                            onToggleFavorite = onToggleFavorite,
+                            onOpenMore = { showMoreSheet = true },
+                            onOpenSpecs = { showSpecsSheet = true },
+                            onOpenLyrics = { showLyricsSheet = true },
+                            onOpenQueue = { showQueueSheet = true },
+                            modifier = Modifier
+                                .navigationBarsPadding()
+                                .graphicsLayer {
+                                    alpha = ((f - 0.25f) / 0.65f).coerceIn(0f, 1f)
+                                }
+                        )
+                    }
                 }
             }
         }
+    }
+
+    if (showSpecsSheet) {
+        AudioSpecsSheet(
+            song = song,
+            qualityInfo = audioQuality,
+            onDismiss = { showSpecsSheet = false }
+        )
+    }
+
+    if (showQueueSheet) {
+        QueueBottomSheet(
+            queue = songs,
+            currentSongId = song.id,
+            shuffleEnabled = shuffleEnabled,
+            repeatMode = repeatMode,
+            onToggleShuffle = onToggleShuffle,
+            onCycleRepeat = onCycleRepeat,
+            onSongClick = onSongSelected,
+            onDismiss = { showQueueSheet = false }
+        )
+    }
+
+    if (showMoreSheet) {
+        MoreActionsSheet(
+            song = song,
+            playlists = playlists,
+            onAddToPlaylist = onAddToPlaylist,
+            onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+            onGoToAlbum = {
+                collapsePlayer()
+                onGoToAlbum(song)
+            },
+            onGoToArtist = {
+                collapsePlayer()
+                onGoToArtist(song)
+            },
+            onGoToFolder = {
+                collapsePlayer()
+                onGoToFolder(song)
+            },
+            onOpenSpecs = { showSpecsSheet = true },
+            onDismiss = { showMoreSheet = false }
+        )
+    }
+
+    if (showLyricsSheet) {
+        LyricsBottomSheet(
+            song = song,
+            lyrics = lyrics,
+            currentPositionMs = currentPosition,
+            onSeek = onSeek,
+            onDismiss = { showLyricsSheet = false }
+        )
     }
 }

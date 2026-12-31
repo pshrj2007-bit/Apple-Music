@@ -5,6 +5,9 @@ import androidx.compose.ui.graphics.Color
 // Preserved blue accent for the lossless SQ badge
 val BluePrimary = Color(0xFF0061A4)
 
+// Apple Music bottom dock active blue & card badges
+val AppleBlueDock = Color(0xFF0A84FF)
+
 // Apple Music Light Theme Palette
 val AppleRedLight = Color(0xFFFA243C)
 val AppleOnRedLight = Color(0xFFFFFFFF)

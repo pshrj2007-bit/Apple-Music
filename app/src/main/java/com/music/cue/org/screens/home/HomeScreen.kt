@@ -30,10 +30,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.music.cue.org.repos.SongRepos
-import com.music.cue.org.screens.home.components.AlphabetStrip
 import com.music.cue.org.screens.home.components.GroupListItem
-import com.music.cue.org.screens.home.components.LetterOverlay
 import com.music.cue.org.screens.home.components.SongListItem
+import com.music.cue.org.ui.components.DockLayoutDefaults
 import com.music.cue.org.ui.components.LiquidGlassSurface
 import com.music.cue.org.ui.components.NavigationBar
 import com.music.cue.org.ui.theme.CueIcons
@@ -59,7 +58,6 @@ fun HomeScreen(
 
     val selectedGroup by viewModel.selectedGroup.collectAsState()
     val selectedTab by viewModel.selectedTab.collectAsState()
-    val alphabetMap by viewModel.alphabetMap.collectAsState()
 
     val isSelectionMode by viewModel.isSelectionMode.collectAsState()
     val selectedSongIds by viewModel.selectedSongIds.collectAsState()
@@ -72,11 +70,9 @@ fun HomeScreen(
     val tabs = remember { HomeTab.entries }
     val pagerState = rememberPagerState(initialPage = tabs.indexOf(selectedTab).coerceAtLeast(0)) { tabs.size }
 
-    // Maintain separate scroll states for each tab
     val tabStates = remember { List(tabs.size) { androidx.compose.foundation.lazy.LazyListState() } }
     val coroutineScope = rememberCoroutineScope()
 
-    // Sync Pager with selectedTab
     LaunchedEffect(selectedTab) {
         val index = tabs.indexOf(selectedTab)
         if (index >= 0 && index != pagerState.currentPage) {
@@ -84,7 +80,6 @@ fun HomeScreen(
         }
     }
 
-    // Sync selectedTab with Pager
     LaunchedEffect(pagerState.currentPage) {
         val tab = tabs[pagerState.currentPage]
         if (tab != selectedTab) {
@@ -96,31 +91,8 @@ fun HomeScreen(
         viewModel.navigateBack()
     }
 
-    val selectedLetterState = remember { mutableStateOf<Char?>(null) }
-    val alphabet = remember { ('A'..'Z').toList() + '#' }
-    var columnHeight by remember { mutableIntStateOf(0) }
-
-    // Optimization: Use current list state for scrolling
     val currentListState = tabStates[pagerState.currentPage]
 
-    val updateScroll: (Float) -> Unit = remember(columnHeight, alphabet, currentListState) {
-        { y ->
-            if (columnHeight > 0) {
-                val index = (y / columnHeight * alphabet.size).toInt().coerceIn(0, alphabet.size - 1)
-                val char = alphabet[index]
-                if (selectedLetterState.value != char) {
-                    selectedLetterState.value = char
-                    viewModel.alphabetMap.value[char]?.let { targetIndex ->
-                        coroutineScope.launch {
-                            currentListState.scrollToItem(targetIndex)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Hoist Painters to avoid per-item recreation
     val musicIconPainter = rememberVectorPainter(Icons.Default.MusicNote)
     val personIconPainter = rememberVectorPainter(Icons.Default.Person)
     val folderIconPainter = rememberVectorPainter(Icons.Default.Folder)
@@ -128,26 +100,16 @@ fun HomeScreen(
 
     val allDisplayedSelected = songs.isNotEmpty() && selectedSongIds.containsAll(songs.map { it.id })
 
-    // Floating mini-player is 64.dp tall + 12.dp bottom margin above the nav bar inset
-    val listBottomPadding = when {
-        isSelectionMode && selectedSong != null -> 160.dp
-        isSelectionMode -> 96.dp
-        selectedSong != null -> 92.dp
-        else -> 24.dp
-    }
-
-    val currentItemCount = if (selectedGroup != null) {
-        songs.size
+    val hasMiniPlayer = selectedSong != null
+    val listBottomPadding = DockLayoutDefaults.listBottomPadding(
+        hasMiniPlayer = hasMiniPlayer,
+        isSelectionMode = isSelectionMode
+    )
+    val fabBottomPadding = if (hasMiniPlayer) {
+        DockLayoutDefaults.MiniPlayerBottomOffset + DockLayoutDefaults.MiniPlayerHeight + 12.dp
     } else {
-        when (selectedTab) {
-            HomeTab.Songs -> songsTab.size
-            HomeTab.Folders -> foldersTab.size
-            HomeTab.Playlists -> playlistsTab.size
-            HomeTab.Albums -> albumsTab.size
-            HomeTab.Artists -> artistsTab.size
-        }
+        DockLayoutDefaults.DockHeight + DockLayoutDefaults.DockBottomMargin + 12.dp
     }
-    val showAlphabetStrip = !isSelectionMode && currentItemCount >= 5 && alphabetMap.isNotEmpty()
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -244,7 +206,7 @@ fun HomeScreen(
                                                     if (isSelectionMode) {
                                                         viewModel.toggleSongSelection(song.id)
                                                     } else {
-                                                        viewModel.onSongSelected(song)
+                                                        viewModel.onSongSelected(song, customQueue = songsTab, sourceLabel = "Library")
                                                         onSongClick()
                                                     }
                                                 }
@@ -360,7 +322,11 @@ fun HomeScreen(
                                     if (isSelectionMode) {
                                         viewModel.toggleSongSelection(song.id)
                                     } else {
-                                        viewModel.onSongSelected(song)
+                                        viewModel.onSongSelected(
+                                            song,
+                                            customQueue = songs,
+                                            sourceLabel = selectedGroup ?: "Library"
+                                        )
                                         onSongClick()
                                     }
                                 }
@@ -369,18 +335,6 @@ fun HomeScreen(
                     }
                 }
             }
-        }
-
-        if (showAlphabetStrip) {
-            AlphabetStrip(
-                alphabet = alphabet,
-                alphabetMap = alphabetMap,
-                onPositionChanged = { columnHeight = it },
-                onUpdateScroll = updateScroll,
-                onDragFinished = { selectedLetterState.value = null }
-            )
-
-            LetterOverlay(selectedLetterState)
         }
 
         if (isSelectionMode && selectedSongIds.isNotEmpty()) {
@@ -397,7 +351,7 @@ fun HomeScreen(
                 text = { Text("Add to playlist (${selectedSongIds.size})") },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = if (selectedSong != null) 88.dp else 24.dp)
+                    .padding(bottom = fabBottomPadding)
             )
         }
     }
