@@ -6,9 +6,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -39,10 +41,10 @@ fun PlayerPageContent(
     Box(modifier = Modifier.fillMaxSize()) {
         // Image Transition
         val baseImageSize = 300.dp
-        val miniImageSize = 48.dp
-        
-        val miniX = with(density) { 8.dp.toPx() }
-        val miniY = with(density) { 8.dp.toPx() }
+        val miniImageSize = 44.dp
+
+        val miniX = with(density) { 10.dp.toPx() }
+        val miniY = with(density) { 10.dp.toPx() }
         val fullX = with(density) { ((configuration.screenWidthDp.dp / 2) - (baseImageSize / 2)).toPx() }
         val fullY = with(density) { 100.dp.toPx() }
 
@@ -54,7 +56,7 @@ fun PlayerPageContent(
                 .build(),
             contentDescription = null,
             modifier = Modifier
-                .offset { 
+                .offset {
                     val f = fraction()
                     IntOffset(
                         lerp(miniX, fullX, f).roundToInt(),
@@ -68,46 +70,69 @@ fun PlayerPageContent(
                     scaleX = scale
                     scaleY = scale
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                    
+
                     // GPU-accelerated clip and shape
                     clip = true
                     val targetRadius = 16f / targetScale
-                    shape = RoundedCornerShape(lerp(8f, targetRadius, f).dp)
+                    shape = RoundedCornerShape(lerp(10f, targetRadius, f).dp)
                 }
                 .size(miniImageSize),
             contentScale = ContentScale.Crop
         )
 
-        // Mini Controls (Slide with Pager)
+        // Mini Controls (Floating Pill)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(64.dp)
-                .graphicsLayer { 
+                .graphicsLayer {
                     val f = fraction()
                     alpha = (1f - (f / 0.7f)).coerceIn(0f, 1f)
-                    translationY = if (f > 0.8f) 10000f else 0f 
+                    translationY = if (f > 0.8f) 10000f else 0f
                 }
-                .padding(start = 64.dp, end = 4.dp),
+                .padding(start = 66.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                MarqueeText(text = song.title, style = MaterialTheme.typography.bodyLarge)
-                Text(text = song.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 4.dp)
+                    .clipToBounds()
+            ) {
+                MarqueeText(
+                    text = song.title,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = LocalContentColor.current
+                )
+                Text(
+                    text = song.artist,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LocalContentColor.current.copy(alpha = 0.70f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            IconButton(onClick = onPrevious) {
-                Icon(CueIcons.SkipPrevious, null, tint = LocalContentColor.current)
-            }
-            IconButton(onClick = onTogglePlay) {
+            IconButton(
+                onClick = onTogglePlay,
+                modifier = Modifier.size(40.dp)
+            ) {
                 Icon(
                     painter = if (isPlaying) CueIcons.PauseCircle else CueIcons.PlayCircle,
-                    contentDescription = null,
-                    modifier = Modifier.size(32.dp),
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    modifier = Modifier.size(30.dp),
                     tint = LocalContentColor.current
                 )
             }
-            IconButton(onClick = onNext) {
-                Icon(CueIcons.SkipNext, null, tint = LocalContentColor.current)
+            IconButton(
+                onClick = onNext,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = CueIcons.SkipNext,
+                    contentDescription = "Next",
+                    modifier = Modifier.size(26.dp),
+                    tint = LocalContentColor.current
+                )
             }
         }
 
@@ -115,12 +140,12 @@ fun PlayerPageContent(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { 
+                .graphicsLayer {
                     val f = fraction()
                     val pOffset = pageOffset()
                     val offScreenFraction = if (pOffset < 0) -pOffset else pOffset
                     val controlsAlpha = (1f - offScreenFraction.coerceIn(0f, 1f))
-                    
+
                     translationX = pOffset * size.width
                     alpha = ((f - 0.3f) / 0.7f).coerceIn(0f, 1f) * controlsAlpha
                     translationY = if (f < 0.2f) 10000f else 0f
@@ -129,8 +154,12 @@ fun PlayerPageContent(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             MarqueeText(text = song.title, style = MaterialTheme.typography.headlineMedium)
-            Text(text = song.artist, style = MaterialTheme.typography.bodyLarge, color = LocalContentColor.current.copy(alpha = 0.7f))
-            
+            Text(
+                text = song.artist,
+                style = MaterialTheme.typography.bodyLarge,
+                color = LocalContentColor.current.copy(alpha = 0.7f)
+            )
+
             Spacer(modifier = Modifier.height(48.dp))
 
             Seeker(
@@ -140,18 +169,26 @@ fun PlayerPageContent(
                 modifier = Modifier.fillMaxWidth(),
                 colors = SeekerDefaults.seekerColors(
                     progressColor = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.primaryContainer,
+                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
                     thumbColor = MaterialTheme.colorScheme.primary
                 )
             )
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(text = formatTime(currentPosition), style = MaterialTheme.typography.labelMedium, color = LocalContentColor.current.copy(alpha = 0.7f))
-                Text(text = formatTime(duration), style = MaterialTheme.typography.labelMedium, color = LocalContentColor.current.copy(alpha = 0.7f))
+                Text(
+                    text = formatTime(currentPosition),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = LocalContentColor.current.copy(alpha = 0.7f)
+                )
+                Text(
+                    text = formatTime(duration),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = LocalContentColor.current.copy(alpha = 0.7f)
+                )
             }
-            
+
             Spacer(modifier = Modifier.height(32.dp))
-            
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
