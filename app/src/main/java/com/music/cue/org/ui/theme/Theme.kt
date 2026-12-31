@@ -10,45 +10,60 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 private val DarkColorScheme = darkColorScheme(
-    primary = BluePrimaryDark,
-    onPrimary = BlueOnPrimaryDark,
-    primaryContainer = BluePrimaryContainerDark,
-    onPrimaryContainer = BlueOnPrimaryContainerDark,
-    secondary = BlueSecondaryDark,
-    onSecondary = BlueOnSecondaryDark,
-    secondaryContainer = BlueSecondaryContainerDark,
-    onSecondaryContainer = BlueOnSecondaryContainerDark,
-    tertiary = BlueTertiaryDark,
-    onTertiary = BlueOnTertiaryDark,
-    tertiaryContainer = BlueTertiaryContainerDark,
-    onTertiaryContainer = BlueOnTertiaryContainerDark
+    primary = AppleRedDark,
+    onPrimary = AppleOnRedDark,
+    primaryContainer = AppleRedContainerDark,
+    onPrimaryContainer = AppleOnRedContainerDark,
+    secondary = AppleRedDark,
+    onSecondary = AppleOnRedDark,
+    secondaryContainer = AppleSurfaceVariantDark,
+    onSecondaryContainer = AppleOnSurfaceDark,
+    tertiary = BluePrimary,
+    onTertiary = AppleOnRedDark,
+    background = AppleBackgroundDark,
+    onBackground = AppleOnSurfaceDark,
+    surface = AppleSurfaceDark,
+    onSurface = AppleOnSurfaceDark,
+    surfaceVariant = AppleSurfaceVariantDark,
+    onSurfaceVariant = AppleOnSurfaceVariantDark,
+    surfaceContainer = AppleSurfaceContainerDark,
+    surfaceContainerHigh = AppleSurfaceVariantDark,
+    outline = AppleOutlineDark,
+    outlineVariant = AppleOutlineDark.copy(alpha = 0.6f)
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = BluePrimary,
-    onPrimary = BlueOnPrimary,
-    primaryContainer = BluePrimaryContainer,
-    onPrimaryContainer = BlueOnPrimaryContainer,
-    secondary = BlueSecondary,
-    onSecondary = BlueOnSecondary,
-    secondaryContainer = BlueSecondaryContainer,
-    onSecondaryContainer = BlueOnSecondaryContainer,
-    tertiary = BlueTertiary,
-    onTertiary = BlueOnTertiary,
-    tertiaryContainer = BlueTertiaryContainer,
-    onTertiaryContainer = BlueOnTertiaryContainer
+    primary = AppleRedLight,
+    onPrimary = AppleOnRedLight,
+    primaryContainer = AppleRedContainerLight,
+    onPrimaryContainer = AppleOnRedContainerLight,
+    secondary = AppleRedLight,
+    onSecondary = AppleOnRedLight,
+    secondaryContainer = AppleSurfaceVariantLight,
+    onSecondaryContainer = AppleOnSurfaceLight,
+    tertiary = BluePrimary,
+    onTertiary = AppleOnRedLight,
+    background = AppleBackgroundLight,
+    onBackground = AppleOnSurfaceLight,
+    surface = AppleSurfaceLight,
+    onSurface = AppleOnSurfaceLight,
+    surfaceVariant = AppleSurfaceVariantLight,
+    onSurfaceVariant = AppleOnSurfaceVariantLight,
+    surfaceContainer = AppleSurfaceContainerLight,
+    surfaceContainerHigh = AppleSurfaceVariantLight,
+    outline = AppleOutlineLight,
+    outlineVariant = AppleOutlineLight.copy(alpha = 0.6f)
 )
 
 @Composable
 fun CueTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Set dynamicColor to false by default to ensure our Blue theme is used
+    // Keep dynamicColor false by default so Apple Music palette is always used
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -66,7 +81,9 @@ fun CueTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = !darkTheme
+            insetsController.isAppearanceLightNavigationBars = !darkTheme
         }
     }
 

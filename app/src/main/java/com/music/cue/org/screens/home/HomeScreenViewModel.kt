@@ -26,7 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 enum class HomeTab {
-    Songs, Albums, Artists, Folders, Playlists
+    Songs, Folders, Playlists, Albums, Artists
 }
 
 @Immutable
@@ -43,6 +43,15 @@ class HomeScreenViewModel(
     private val userPrefs: UserPrefs
 ) : ViewModel() {
     private val _allSongs = MutableStateFlow<List<Song>>(emptyList())
+
+    private var rawSongsTab: List<Song> = emptyList()
+    private var rawArtistsTab: List<GroupedItem> = emptyList()
+    private var rawAlbumsTab: List<GroupedItem> = emptyList()
+    private var rawFoldersTab: List<GroupedItem> = emptyList()
+    private var rawPlaylistsTab: List<GroupedItem> = emptyList()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     private val _songsTab = MutableStateFlow<List<Song>>(emptyList())
     val songsTab: StateFlow<List<Song>> = _songsTab.asStateFlow()
@@ -194,13 +203,14 @@ class HomeScreenViewModel(
                     )
                 }.sortedWith(compareBy({ it.name.lowercase() }, { it.subtitle.lowercase() }))
 
-                _songsTab.value = songsSorted
-                _artistsTab.value = artists
-                _albumsTab.value = albums
-                _foldersTab.value = folders
+                rawSongsTab = songsSorted
+                rawArtistsTab = artists
+                rawAlbumsTab = albums
+                rawFoldersTab = folders
             }
 
             loadPlaylists(allSongs)
+            applySearchFilters()
             detectAlacTracksAsync(allSongs)
 
             val lastId = userPrefs.getLastSongId()
@@ -208,18 +218,18 @@ class HomeScreenViewModel(
                 val lastSong = allSongs.find { it.id == lastId }
                 if (lastSong != null) {
                     _selectedSong.value = lastSong
-                    _playbackQueue.value = _songsTab.value
+                    _playbackQueue.value = rawSongsTab
                     _duration.value = lastSong.durationMs
                     val lastPos = userPrefs.getLastPosition()
                     _currentPosition.value = lastPos
 
-                    val mediaItems = _songsTab.value.map { s ->
+                    val mediaItems = rawSongsTab.map { s ->
                         MediaItem.Builder()
                             .setMediaId(s.contentUri)
                             .setUri(s.contentUri.toUri())
                             .build()
                     }
-                    val startIndex = _songsTab.value.indexOfFirst { it.id == lastSong.id }.coerceAtLeast(0)
+                    val startIndex = rawSongsTab.indexOfFirst { it.id == lastSong.id }.coerceAtLeast(0)
 
                     mediaController?.let { controller ->
                         controller.setMediaItems(mediaItems, startIndex, lastPos)
@@ -253,6 +263,9 @@ class HomeScreenViewModel(
                     if (s.id in detectedAlacIds) s.copy(isLossless = true) else s
                 }
                 _allSongs.value = updatedAll
+                rawSongsTab = rawSongsTab.map { s ->
+                    if (s.id in detectedAlacIds) s.copy(isLossless = true) else s
+                }
                 _songsTab.value = _songsTab.value.map { s ->
                     if (s.id in detectedAlacIds) s.copy(isLossless = true) else s
                 }
@@ -275,7 +288,7 @@ class HomeScreenViewModel(
         val stored = userPrefs.getPlaylists()
         _playlists.value = stored
         val songMap = songs.associateBy { it.id }
-        _playlistsTab.value = stored.entries.map { (name, ids) ->
+        rawPlaylistsTab = stored.entries.map { (name, ids) ->
             val existingSongs = ids.mapNotNull { songMap[it] }
             GroupedItem(
                 name = name,
@@ -284,6 +297,43 @@ class HomeScreenViewModel(
                 key = name
             )
         }.sortedBy { it.name.lowercase() }
+        applySearchFilters()
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+        applySearchFilters()
+        updateDisplay()
+    }
+
+    private fun applySearchFilters() {
+        val q = _searchQuery.value.trim().lowercase()
+        if (q.isEmpty()) {
+            _songsTab.value = rawSongsTab
+            _artistsTab.value = rawArtistsTab
+            _albumsTab.value = rawAlbumsTab
+            _foldersTab.value = rawFoldersTab
+            _playlistsTab.value = rawPlaylistsTab
+        } else {
+            _songsTab.value = rawSongsTab.filter { song ->
+                song.title.lowercase().contains(q) ||
+                    song.artist.lowercase().contains(q) ||
+                    song.album.lowercase().contains(q)
+            }
+            _foldersTab.value = rawFoldersTab.filter { item ->
+                item.name.lowercase().contains(q) ||
+                    item.subtitle.lowercase().contains(q)
+            }
+            _playlistsTab.value = rawPlaylistsTab.filter { item ->
+                item.name.lowercase().contains(q)
+            }
+            _albumsTab.value = rawAlbumsTab.filter { item ->
+                item.name.lowercase().contains(q)
+            }
+            _artistsTab.value = rawArtistsTab.filter { item ->
+                item.name.lowercase().contains(q)
+            }
+        }
     }
 
     fun onTabSelected(tab: HomeTab) {
@@ -386,11 +436,12 @@ class HomeScreenViewModel(
         val groupKey = selectedGroupKey ?: group
         val all = _allSongs.value
         val currentPlaylists = _playlists.value
+        val q = _searchQuery.value.trim().lowercase()
 
         viewModelScope.launch {
             if (group != null && groupKey != null) {
                 val filtered = withContext(Dispatchers.Default) {
-                    when (tab) {
+                    val base = when (tab) {
                         HomeTab.Artists -> all.filter { it.artist == group }.sortedBy { it.title.lowercase() }
                         HomeTab.Albums -> all.filter { it.album == group }.sortedBy { it.title.lowercase() }
                         HomeTab.Folders -> all.filter { it.folderPath == groupKey }.sortedBy { it.title.lowercase() }
@@ -400,6 +451,15 @@ class HomeScreenViewModel(
                             ids.mapNotNull { songMap[it] }
                         }
                         else -> all.sortedBy { it.title.lowercase() }
+                    }
+                    if (q.isEmpty()) {
+                        base
+                    } else {
+                        base.filter { song ->
+                            song.title.lowercase().contains(q) ||
+                                song.artist.lowercase().contains(q) ||
+                                song.album.lowercase().contains(q)
+                        }
                     }
                 }
 
