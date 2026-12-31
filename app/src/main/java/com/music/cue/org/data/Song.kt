@@ -11,5 +11,8 @@ data class Song(
     val durationMs: Long,
     val contentUri: String,
     val albumArtUri: String? = null,
-    val folderName: String = ""
+    val folderName: String = "",
+    val folderPath: String = "",
+    val fileExtension: String = "",
+    val isLossless: Boolean = false
 )
