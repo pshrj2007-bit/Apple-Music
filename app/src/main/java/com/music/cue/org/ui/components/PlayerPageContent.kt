@@ -11,6 +11,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -40,7 +41,6 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -66,6 +66,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -78,6 +82,7 @@ import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.music.cue.org.data.AudioQualityInfo
+import com.music.cue.org.data.AudioQualityTier
 import com.music.cue.org.data.Song
 import com.music.cue.org.utils.LrcParser
 import com.music.cue.org.utils.LyricLine
@@ -431,27 +436,30 @@ fun PlayerPageContent(
                 color = Color.White.copy(alpha = 0.58f),
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
             )
+            val isLosslessTier = audioQuality?.tier == AudioQualityTier.HI_RES_LOSSLESS ||
+                audioQuality?.tier == AudioQualityTier.LOSSLESS ||
+                (audioQuality == null && song.isLossless)
             val badgeText = audioQuality?.badgeLabel ?: if (song.isLossless) "Lossless" else "Standard"
+            val inlineQualityColor = Color.White.copy(alpha = 0.72f)
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color.White.copy(alpha = 0.12f))
+                    .clip(RoundedCornerShape(4.dp))
                     .clickable(onClick = onOpenSpecs)
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.GraphicEq,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(12.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
+                if (isLosslessTier) {
+                    LosslessWaveIcon(
+                        color = inlineQualityColor,
+                        modifier = Modifier.size(width = 18.dp, height = 10.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
                 Text(
                     text = badgeText,
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = 0.88f),
+                    fontWeight = FontWeight.Medium,
+                    color = inlineQualityColor,
                     maxLines = 1
                 )
             }
@@ -588,6 +596,41 @@ fun PlayerPageContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LosslessWaveIcon(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeWidth = (h * 0.145f).coerceAtLeast(1.2f)
+        val stroke = Stroke(
+            width = strokeWidth,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
+        )
+        val midY = h * 0.5f
+        val topY = h * 0.12f
+        val botY = h * 0.88f
+
+        val waveA = Path().apply {
+            moveTo(w * 0.05f, midY)
+            cubicTo(w * 0.16f, topY, w * 0.34f, topY, w * 0.45f, midY)
+            cubicTo(w * 0.56f, botY, w * 0.74f, botY, w * 0.85f, midY)
+            cubicTo(w * 0.89f, midY - h * 0.12f, w * 0.93f, midY - h * 0.12f, w * 0.95f, midY)
+        }
+        val waveB = Path().apply {
+            moveTo(w * 0.05f, midY)
+            cubicTo(w * 0.16f, botY, w * 0.34f, botY, w * 0.45f, midY)
+            cubicTo(w * 0.56f, topY, w * 0.74f, topY, w * 0.85f, midY)
+            cubicTo(w * 0.89f, midY + h * 0.12f, w * 0.93f, midY + h * 0.12f, w * 0.95f, midY)
+        }
+        drawPath(path = waveA, color = color, style = stroke)
+        drawPath(path = waveB, color = color, style = stroke)
     }
 }
 

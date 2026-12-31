@@ -18,8 +18,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -72,7 +72,7 @@ private val DockItems = listOf(
     DockItem(MainTab.Home, "Home", Icons.Default.Home),
     DockItem(MainTab.New, "New", Icons.Default.GridView),
     DockItem(MainTab.Playlists, "Playlists", Icons.AutoMirrored.Filled.QueueMusic),
-    DockItem(MainTab.Library, "Library", Icons.Default.LibraryMusic),
+    DockItem(MainTab.Library, "Library", Icons.Rounded.MusicNote),
     DockItem(MainTab.Search, "Search", Icons.Default.Search)
 )
 

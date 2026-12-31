@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Single-color white beamed double eighth-note silhouette for Android 13+ themed icons -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M71.5,27.2L45.1,32.5C43.3,32.9 42.0,34.5 42.0,36.3V64.1C40.5,63.3 38.6,63.0 36.6,63.4C31.9,64.3 28.6,68.2 29.3,72.1C30.0,76.0 34.4,78.4 39.1,77.5C43.6,76.6 46.8,73.1 46.5,69.3V45.4L69.5,40.8V59.1C68.0,58.3 66.1,58.0 64.1,58.4C59.4,59.3 56.1,63.2 56.8,67.1C57.5,71.0 61.9,73.4 66.6,72.5C71.1,71.6 74.3,68.1 74.0,64.3V30.1C74.0,28.2 73.3,26.8 71.5,27.2Z" />
+</vector>
