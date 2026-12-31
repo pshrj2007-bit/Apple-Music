@@ -13,6 +13,11 @@ class UserPrefs(context: Context) {
         private const val KEY_LAST_SONG_ID = "last_song_id"
         private const val KEY_LAST_POSITION = "last_position"
         private const val KEY_PLAYLISTS = "local_playlists"
+        private const val KEY_RECENTLY_PLAYED = "recently_played"
+        private const val KEY_FAVORITES = "favorite_song_ids"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_SORT_ORDER = "sort_order"
+        private const val MAX_RECENTLY_PLAYED = 50
     }
 
     fun saveLastSongId(id: Long) {
@@ -29,6 +34,68 @@ class UserPrefs(context: Context) {
 
     fun getLastPosition(): Long {
         return prefs.getLong(KEY_LAST_POSITION, 0L)
+    }
+
+    fun getThemeMode(): String {
+        return prefs.getString(KEY_THEME_MODE, "dark") ?: "dark"
+    }
+
+    fun saveThemeMode(mode: String) {
+        prefs.edit { putString(KEY_THEME_MODE, mode) }
+    }
+
+    fun getSortOrder(): String {
+        return prefs.getString(KEY_SORT_ORDER, "title") ?: "title"
+    }
+
+    fun saveSortOrder(order: String) {
+        prefs.edit { putString(KEY_SORT_ORDER, order) }
+    }
+
+    fun getRecentlyPlayed(): List<Long> {
+        val raw = prefs.getString(KEY_RECENTLY_PLAYED, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) { index -> arr.getLong(index) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun addRecentlyPlayed(songId: Long): List<Long> {
+        val updated = buildList {
+            add(songId)
+            getRecentlyPlayed().forEach { id ->
+                if (id != songId && size < MAX_RECENTLY_PLAYED) {
+                    add(id)
+                }
+            }
+        }
+        val arr = JSONArray()
+        updated.forEach { arr.put(it) }
+        prefs.edit { putString(KEY_RECENTLY_PLAYED, arr.toString()) }
+        return updated
+    }
+
+    fun getFavoriteIds(): Set<Long> {
+        val raw = prefs.getString(KEY_FAVORITES, null) ?: return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    add(arr.getLong(i))
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    fun toggleFavorite(songId: Long): Set<Long> {
+        val updated = getFavoriteIds().toMutableSet()
+        if (!updated.add(songId)) {
+            updated.remove(songId)
+        }
+        val arr = JSONArray()
+        updated.forEach { arr.put(it) }
+        prefs.edit { putString(KEY_FAVORITES, arr.toString()) }
+        return updated
     }
 
     fun getPlaylists(): Map<String, List<Long>> {

@@ -14,5 +14,8 @@ data class Song(
     val folderName: String = "",
     val folderPath: String = "",
     val fileExtension: String = "",
-    val isLossless: Boolean = false
+    val isLossless: Boolean = false,
+    val filePath: String = "",
+    val dateAdded: Long = 0L,
+    val sizeBytes: Long = 0L
 )
