@@ -257,13 +257,18 @@ fun ExpandingPlayer(
                                 isLyricsMode = false
                             }
                             coroutineScope.launch {
-                                offset.animateTo(
-                                    targetValue,
-                                    tween(
-                                        durationMillis = if (willExpand) 300 else 260,
-                                        easing = FastOutSlowInEasing
+                                if (appSettings.reduceAnimation) {
+                                    offset.snapTo(targetValue)
+                                } else {
+                                    offset.animateTo(
+                                        targetValue = targetValue,
+                                        animationSpec = androidx.compose.animation.core.spring(
+                                            dampingRatio = 0.86f,
+                                            stiffness = 380f
+                                        ),
+                                        initialVelocity = velocity
                                     )
-                                )
+                                }
                             }
                         }
                     )

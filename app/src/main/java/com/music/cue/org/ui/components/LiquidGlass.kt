@@ -86,11 +86,77 @@ fun Modifier.liquidGlassBackdropSource(
         drawLayer(backdrop.layer)
     }
 
+private const val LIQUID_GLASS_AGSL_SHADER = """
+uniform shader content;
+uniform float2 size;
+
+half4 main(float2 fragCoord) {
+    float2 halfSize = size * 0.5;
+    float radius = min(halfSize.x, halfSize.y);
+    float2 p = fragCoord - halfSize;
+    float2 q = abs(p) - (halfSize - float2(radius));
+    float sdf = length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+
+    // Only bend near the outer capsule rim; keep center text razor sharp.
+    float rimWidth = max(radius * 0.42, 6.0);
+    float edgeT = clamp(1.0 + (sdf / rimWidth), 0.0, 1.0);
+    float lens = edgeT * edgeT;
+
+    float2 dir = length(p) > 0.001 ? normalize(p) : float2(0.0);
+    float2 offset = dir * lens * 5.0;
+    float2 sampleCoord = clamp(fragCoord - offset, float2(0.0), max(size - float2(1.0), float2(0.0)));
+    half4 color = content.eval(sampleCoord);
+
+    // Subtle angled top-left to bottom-right specular rim sheen
+    float diag = clamp(1.0 - ((fragCoord.x + fragCoord.y) / max(size.x + size.y, 1.0)), 0.0, 1.0);
+    float sheen = lens * diag * 0.08;
+    return half4(clamp(color.rgb + half3(sheen), half3(0.0), half3(1.0)), color.a);
+}
+"""
+
+@androidx.annotation.RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private fun createLiquidGlassRenderEffectTiramisu(
+    widthPx: Int,
+    heightPx: Int,
+    blurRadiusPx: Float,
+    useRefraction: Boolean
+): androidx.compose.ui.graphics.RenderEffect? {
+    val blurEffect = if (blurRadiusPx > 0f) {
+        android.graphics.RenderEffect.createBlurEffect(
+            blurRadiusPx,
+            blurRadiusPx,
+            android.graphics.Shader.TileMode.CLAMP
+        )
+    } else {
+        null
+    }
+
+    if (!useRefraction || widthPx <= 0 || heightPx <= 0) {
+        return blurEffect?.asComposeRenderEffect()
+    }
+
+    return runCatching {
+        val shader = android.graphics.RuntimeShader(LIQUID_GLASS_AGSL_SHADER).apply {
+            setFloatUniform("size", widthPx.toFloat(), heightPx.toFloat())
+        }
+        val lensEffect = android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content")
+        val finalEffect = if (blurEffect != null) {
+            android.graphics.RenderEffect.createChainEffect(lensEffect, blurEffect)
+        } else {
+            lensEffect
+        }
+        finalEffect.asComposeRenderEffect()
+    }.getOrElse {
+        blurEffect?.asComposeRenderEffect()
+    }
+}
+
 /**
- * Draws the live blurred slice of [LocalLiquidGlassBackdrop] behind a glass
- * capsule on API 31+, translating by (backdropOrigin - glassPos) in the Draw
- * phase. Falls back cleanly (no-op) on API 24–30 so callers' translucent tint
- * and specular rim border provide crisp frosted glass.
+ * Draws the live blurred (and on API 33+, subtly capsule-refracted) slice of
+ * [LocalLiquidGlassBackdrop] behind a glass capsule, translating by
+ * (backdropOrigin - glassPos) in the Draw phase. Falls back cleanly (no-op)
+ * on API 24–30 so callers' translucent tint and specular rim border provide
+ * crisp frosted glass.
  *
  * Always place this composable *behind* foreground text/icons inside a Box so
  * foreground content remains razor sharp and never receives RenderEffect blur.
@@ -111,11 +177,25 @@ fun LiquidGlassBackdropLayer(
     } else {
         blurRadius
     }
+    val useRefraction = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        !settings.betterGlassPerformance &&
+        !settings.reduceAnimation
 
     val density = LocalDensity.current
     val blurRadiusPx = with(density) { effectiveBlur.toPx() }
-    val cachedBlurEffect = remember(blurRadiusPx) {
-        if (blurRadiusPx > 0f) {
+    var glassPosInRoot by remember { mutableStateOf(Offset.Zero) }
+    var layerWidthPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var layerHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+
+    val cachedEffect = remember(blurRadiusPx, layerWidthPx, layerHeightPx, useRefraction) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            createLiquidGlassRenderEffectTiramisu(
+                widthPx = layerWidthPx,
+                heightPx = layerHeightPx,
+                blurRadiusPx = blurRadiusPx,
+                useRefraction = useRefraction
+            )
+        } else if (blurRadiusPx > 0f) {
             android.graphics.RenderEffect.createBlurEffect(
                 blurRadiusPx,
                 blurRadiusPx,
@@ -125,7 +205,6 @@ fun LiquidGlassBackdropLayer(
             null
         }
     }
-    var glassPosInRoot by remember { mutableStateOf(Offset.Zero) }
 
     Box(
         modifier = modifier
@@ -134,11 +213,17 @@ fun LiquidGlassBackdropLayer(
                 if (glassPosInRoot != pos) {
                     glassPosInRoot = pos
                 }
+                val w = coords.size.width
+                val h = coords.size.height
+                if (layerWidthPx != w || layerHeightPx != h) {
+                    layerWidthPx = w
+                    layerHeightPx = h
+                }
             }
             .graphicsLayer {
                 this.shape = shape
                 clip = true
-                renderEffect = cachedBlurEffect
+                renderEffect = cachedEffect
             }
             .drawBehind {
                 val offset = backdrop.originInRoot - glassPosInRoot

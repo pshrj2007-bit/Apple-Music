@@ -279,4 +279,12 @@ class UserPrefs(context: Context) {
             putBoolean(KEY_BLUR_UNFOCUSED_LYRICS, s.blurUnfocusedLyrics)
         }
     }
+
+    fun hasRequestedPostNotifications(): Boolean {
+        return prefs.getBoolean("r6_notif_requested", false)
+    }
+
+    fun markPostNotificationsRequested() {
+        prefs.edit { putBoolean("r6_notif_requested", true) }
+    }
 }

@@ -12,7 +12,8 @@ data class LyricLine(
 /**
  * Pure-Kotlin LRC parser supporting synced timestamps, multi-timestamp lines,
  * [offset:+/-ms], metadata header skipping, inline enhanced word-timing tag
- * stripping (<mm:ss.xx>), plain-text fallback, and binary-search lookup.
+ * stripping (<mm:ss.xx>), voice/agent marker stripping (v1:, [v1], <v ...>, bg:),
+ * plain-text fallback, and binary-search lookup.
  */
 object LrcParser {
 
@@ -20,6 +21,12 @@ object LrcParser {
     private val OFFSET_REGEX = Regex("\\[offset:\\s*([+-]?\\d+)\\s*]", RegexOption.IGNORE_CASE)
     private val META_TAG_REGEX = Regex("^\\[[a-zA-Z]+:.*]$")
     private val INLINE_WORD_TIME_REGEX = Regex("<\\d{1,3}:\\d{2}(?:[.:]\\d{1,3})?>")
+
+    // Voice/agent marker patterns (include \u00A0 non-breaking space as whitespace)
+    private val INLINE_VOICE_XML_REGEX = Regex("</?v(?:[\\s\\u00A0]+[^>]*)?>", RegexOption.IGNORE_CASE)
+    private val LEADING_BRACKET_VOICE_REGEX = Regex("^[\\[({<](?:v[1-9]|bg)[\\])}>][\\s\\u00A0]*:?[\\s\\u00A0]*", RegexOption.IGNORE_CASE)
+    private val LEADING_DELIM_VOICE_REGEX = Regex("^(?:v[1-9]|bg)[\\s\\u00A0]*[:\\-–][\\s\\u00A0]*", RegexOption.IGNORE_CASE)
+    private val LEADING_SPACE_VOICE_REGEX = Regex("^v[1-9][\\s\\u00A0]+(?=\\S)", RegexOption.IGNORE_CASE)
 
     fun loadForAudioPath(audioFilePath: String): List<LyricLine> {
         if (audioFilePath.isBlank()) return emptyList()
@@ -53,7 +60,7 @@ object LrcParser {
             val matches = TIMESTAMP_REGEX.findAll(trimmed).toList()
             if (matches.isEmpty()) {
                 if (!META_TAG_REGEX.matches(trimmed)) {
-                    val clean = stripInlineTags(trimmed)
+                    val clean = stripVoiceTags(stripInlineTags(trimmed))
                     if (clean.isNotEmpty()) {
                         plainLines.add(LyricLine(timestampMs = -1L, text = clean))
                     }
@@ -62,7 +69,7 @@ object LrcParser {
             }
 
             val afterLastTag = trimmed.substring(matches.last().range.last + 1)
-            val text = stripInlineTags(afterLastTag)
+            val text = stripVoiceTags(stripInlineTags(afterLastTag))
             if (text.isEmpty()) return@forEach
 
             matches.forEach { match ->
@@ -90,6 +97,25 @@ object LrcParser {
 
     fun stripInlineTags(text: String): String {
         return text.replace(INLINE_WORD_TIME_REGEX, "").trim()
+    }
+
+    /**
+     * Strips leading voice/agent tags such as v1:, V1:, [v1], (v1), {v1}, <v1>,
+     * bg:, <v ...>, </v>, and delimiter-less "v1 " / "V1 " prefixes while
+     * preserving real words like "V12" or "VIP".
+     */
+    fun stripVoiceTags(text: String): String {
+        var cleaned = text.replace(INLINE_VOICE_XML_REGEX, "").trimStart { it.isWhitespace() || it == '\u00A0' }
+        var previous: String
+        do {
+            previous = cleaned
+            cleaned = cleaned
+                .replace(LEADING_BRACKET_VOICE_REGEX, "")
+                .replace(LEADING_DELIM_VOICE_REGEX, "")
+                .replace(LEADING_SPACE_VOICE_REGEX, "")
+                .trimStart { it.isWhitespace() || it == '\u00A0' }
+        } while (cleaned != previous && cleaned.isNotEmpty())
+        return cleaned.trim { it.isWhitespace() || it == '\u00A0' }
     }
 
     fun isSynced(lyrics: List<LyricLine>): Boolean {

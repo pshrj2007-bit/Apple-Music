@@ -3,6 +3,7 @@ package com.music.cue.org.screens.settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -66,10 +67,25 @@ fun SettingsScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        Crossfade(
+        androidx.compose.animation.AnimatedContent(
             targetState = route,
-            animationSpec = tween(durationMillis = if (settings.reduceAnimation) 0 else 160),
-            label = "settings_route_crossfade"
+            transitionSpec = {
+                if (settings.reduceAnimation) {
+                    androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                } else {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    val enterSlide = androidx.compose.animation.slideInHorizontally(
+                        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 420f)
+                    ) { width -> if (forward) width / 8 else -width / 8 }
+                    val exitSlide = androidx.compose.animation.slideOutHorizontally(
+                        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 420f)
+                    ) { width -> if (forward) -width / 10 else width / 10 }
+                    (enterSlide + androidx.compose.animation.fadeIn(tween(180)) +
+                        androidx.compose.animation.scaleIn(tween(180), initialScale = 0.985f)) togetherWith
+                        (exitSlide + androidx.compose.animation.fadeOut(tween(130)))
+                }
+            },
+            label = "settings_route_transition"
         ) { current ->
             when (current) {
                 SettingsRoute.Root -> SettingsRootPage(

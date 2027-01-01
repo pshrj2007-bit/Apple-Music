@@ -1,18 +1,25 @@
 package com.music.cue.org.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -32,7 +39,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -40,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.cue.org.screens.home.MainTab
 import com.music.cue.org.ui.theme.AppleBlueDock
+import com.music.cue.org.utils.LocalAppSettings
+import kotlin.math.abs
 
 /**
  * Shared vertical layout constants so the floating 5-tab dock, mini-player pill,
@@ -85,10 +96,25 @@ fun FloatingBottomNavDock(
     onTabSelected: (MainTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val appSettings = LocalAppSettings.current
+    val selectedIndex = DockItems.indexOfFirst { it.tab == selectedTab }.coerceAtLeast(0)
+    val animatedIndex = animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = if (appSettings.reduceAnimation) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.72f,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        },
+        label = "dock_sliding_pill_index"
+    )
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = DockLayoutDefaults.DockHorizontalMargin)
             .padding(bottom = DockLayoutDefaults.DockBottomMargin)
     ) {
         Box(
@@ -104,7 +130,7 @@ fun FloatingBottomNavDock(
                 )
                 .clip(CircleShape)
         ) {
-            // Live blurred backdrop slice (API 31+, no-op on API 24–30)
+            // Live blurred (and API 33+ capsule-refracted) backdrop slice
             LiquidGlassBackdropLayer(
                 modifier = Modifier.matchParentSize(),
                 shape = CircleShape,
@@ -126,6 +152,31 @@ fun FloatingBottomNavDock(
                     )
             )
 
+            // Sliding liquid active-tab pill (Draw/Layout phase only via graphicsLayer)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 6.dp, vertical = 5.dp)
+            ) {
+                val tabWidthDp = maxWidth / DockItems.size
+                val tabWidthPx = with(LocalDensity.current) { tabWidthDp.toPx() }
+                Box(
+                    modifier = Modifier
+                        .width(tabWidthDp)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            val current = animatedIndex.value
+                            val distance = abs(current - selectedIndex.toFloat()).coerceIn(0f, 1f)
+                            translationX = current * tabWidthPx
+                            // Subtle horizontal liquid stretch while sliding between tabs
+                            scaleX = 1f + (distance * 0.14f)
+                            scaleY = 1f - (distance * 0.04f)
+                        }
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.18f))
+                )
+            }
+
             // Foreground tab items (never blurred)
             Row(
                 modifier = Modifier
@@ -141,21 +192,12 @@ fun FloatingBottomNavDock(
                         targetValue = if (isSelected) AppleBlueDock else Color.White.copy(alpha = 0.90f),
                         label = "dock_item_tint"
                     )
-                    val pillColor by animateColorAsState(
-                        targetValue = if (isSelected) {
-                            Color.White.copy(alpha = 0.16f)
-                        } else {
-                            Color.Transparent
-                        },
-                        label = "dock_item_pill"
-                    )
 
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
                             .clip(CircleShape)
-                            .background(pillColor)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null

@@ -228,12 +228,7 @@ class HomeScreenViewModel(
 
             _selectedSong.value?.let { song ->
                 val queue = _playbackQueue.value.ifEmpty { listOf(song) }
-                val mediaItems = queue.map { s ->
-                    MediaItem.Builder()
-                        .setMediaId(s.contentUri)
-                        .setUri(s.contentUri.toUri())
-                        .build()
-                }
+                val mediaItems = queue.map { s -> buildMediaItem(s) }
                 val startIndex = queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
                 mediaController?.setMediaItems(mediaItems, startIndex, userPrefs.getLastPosition())
                 mediaController?.prepare()
@@ -242,21 +237,54 @@ class HomeScreenViewModel(
         }
     }
 
+    private fun buildMediaItem(song: Song): MediaItem {
+        val metaBuilder = androidx.media3.common.MediaMetadata.Builder()
+            .setTitle(song.title)
+            .setDisplayTitle(song.title)
+            .setArtist(song.artist)
+            .setAlbumTitle(song.album)
+        val art = song.albumArtUri?.trim()
+        if (!art.isNullOrEmpty()) {
+            runCatching { art.toUri() }.getOrNull()?.let { metaBuilder.setArtworkUri(it) }
+        }
+        return MediaItem.Builder()
+            .setMediaId(song.contentUri)
+            .setUri(song.contentUri.toUri())
+            .setMediaMetadata(metaBuilder.build())
+            .build()
+    }
+
+    private var pendingSeekTargetMs: Long? = null
+    private var pendingSeekUntilMs: Long = 0L
+
     fun startProgressUpdate() {
         progressJob?.cancel()
         progressJob = viewModelScope.launch {
             while (_isPlaying.value) {
                 val position = mediaController?.currentPosition?.coerceAtLeast(0L) ?: 0L
-                _currentPosition.value = position
-                userPrefs.saveLastPosition(position)
+                val target = pendingSeekTargetMs
+                if (target != null && System.currentTimeMillis() < pendingSeekUntilMs) {
+                    if (kotlin.math.abs(position - target) <= 750L) {
+                        pendingSeekTargetMs = null
+                        _currentPosition.value = position
+                        userPrefs.saveLastPosition(position)
+                    }
+                } else {
+                    pendingSeekTargetMs = null
+                    _currentPosition.value = position
+                    userPrefs.saveLastPosition(position)
+                }
                 delay(500)
             }
         }
     }
 
     fun seekTo(position: Long) {
-        mediaController?.seekTo(position)
-        _currentPosition.value = position
+        val safePos = position.coerceAtLeast(0L)
+        pendingSeekTargetMs = safePos
+        pendingSeekUntilMs = System.currentTimeMillis() + 900L
+        _currentPosition.value = safePos
+        mediaController?.seekTo(safePos)
     }
 
     fun onMainTabSelected(tab: MainTab) {
@@ -419,12 +447,7 @@ class HomeScreenViewModel(
                     _currentPosition.value = lastPos
                     inspectTrackAsync(lastSong)
 
-                    val mediaItems = rawSongsTab.map { s ->
-                        MediaItem.Builder()
-                            .setMediaId(s.contentUri)
-                            .setUri(s.contentUri.toUri())
-                            .build()
-                    }
+                    val mediaItems = rawSongsTab.map { s -> buildMediaItem(s) }
                     val startIndex = rawSongsTab.indexOfFirst { it.id == lastSong.id }.coerceAtLeast(0)
 
                     mediaController?.let { controller ->
@@ -767,12 +790,7 @@ class HomeScreenViewModel(
                 controller.seekTo(foundIndex, 0L)
                 controller.play()
             } else {
-                val mediaItems = currentQueue.map { s ->
-                    MediaItem.Builder()
-                        .setMediaId(s.contentUri)
-                        .setUri(s.contentUri.toUri())
-                        .build()
-                }
+                val mediaItems = currentQueue.map { s -> buildMediaItem(s) }
                 controller.setMediaItems(mediaItems, index, 0L)
                 controller.prepare()
                 controller.play()

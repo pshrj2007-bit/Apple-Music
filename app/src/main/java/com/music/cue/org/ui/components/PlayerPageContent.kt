@@ -249,8 +249,30 @@ fun PlayerPageContent(
     var liveLyricsPositionMs by remember(song.id) {
         androidx.compose.runtime.mutableLongStateOf(currentPosition)
     }
+    var pendingSeekTargetMs by remember(song.id) {
+        androidx.compose.runtime.mutableStateOf<Long?>(null)
+    }
+    var pendingSeekUntilMs by remember(song.id) {
+        androidx.compose.runtime.mutableLongStateOf(0L)
+    }
+    val seekOptimistic: (Long) -> Unit = { targetMs ->
+        val safe = targetMs.coerceAtLeast(0L)
+        pendingSeekTargetMs = safe
+        pendingSeekUntilMs = System.currentTimeMillis() + 900L
+        liveLyricsPositionMs = safe
+        onSeek(safe)
+    }
     LaunchedEffect(currentPosition) {
-        liveLyricsPositionMs = currentPosition
+        val target = pendingSeekTargetMs
+        if (target != null && System.currentTimeMillis() < pendingSeekUntilMs) {
+            if (kotlin.math.abs(currentPosition - target) <= 750L) {
+                pendingSeekTargetMs = null
+                liveLyricsPositionMs = currentPosition
+            }
+        } else {
+            pendingSeekTargetMs = null
+            liveLyricsPositionMs = currentPosition
+        }
     }
     LaunchedEffect(isLyricsMode, isPlaying, song.id) {
         if (isLyricsMode && isPlaying) {
@@ -384,7 +406,7 @@ fun PlayerPageContent(
                                             if (line.timestampMs >= 0L) {
                                                 Modifier.clickable {
                                                     maybeHaptic()
-                                                    onSeek(line.timestampMs)
+                                                    seekOptimistic(line.timestampMs)
                                                 }
                                             } else {
                                                 Modifier
@@ -619,7 +641,7 @@ fun PlayerPageContent(
             onValueChangeFinished = {
                 maybeHaptic()
                 if (duration > 0) {
-                    onSeek((scrubFraction * duration).toLong())
+                    seekOptimistic((scrubFraction * duration).toLong())
                 }
                 isScrubbing = false
             },

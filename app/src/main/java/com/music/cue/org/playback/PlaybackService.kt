@@ -1,12 +1,15 @@
 package com.music.cue.org.playback
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
-import android.media.AudioDeviceInfo
+import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -14,10 +17,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.music.cue.org.R
 import com.music.cue.org.utils.AppSettings
 import com.music.cue.org.utils.OutputPrecision
 import com.music.cue.org.utils.UserPrefs
@@ -39,14 +45,14 @@ class PlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private lateinit var userPrefs: UserPrefs
-    private lateinit var rawPrefs: android.content.SharedPreferences
+    private lateinit var rawPrefs: SharedPreferences
     private var currentSettings: AppSettings = AppSettings()
     private var userExplicitlyPaused: Boolean = false
     private var isFadingVolume: Boolean = false
     private var fadeJob: Job? = null
     private var crossfadeMonitorJob: Job? = null
 
-    private val prefsChangeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+    private val prefsChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key != null && key.startsWith("r6_")) {
             serviceScope.launch {
                 val updated = userPrefs.getAppSettings()
@@ -115,6 +121,15 @@ class PlaybackService : MediaSessionService() {
         rawPrefs.registerOnSharedPreferenceChangeListener(prefsChangeListener)
         currentSettings = userPrefs.getAppSettings()
 
+        ensurePlaybackNotificationChannel()
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .setChannelId(CHANNEL_ID)
+            .build()
+            .apply {
+                setSmallIcon(R.drawable.ic_notification_music)
+            }
+        setMediaNotificationProvider(notificationProvider)
+
         audioController = PlaybackAudioController(
             context = this,
             onPreferredDeviceChanged = { usb ->
@@ -124,7 +139,7 @@ class PlaybackService : MediaSessionService() {
             },
             onBluetoothConnectedForAutoPlay = {
                 if (!userExplicitlyPaused && currentPlayer?.isPlaying == false &&
-                    currentPlayer?.mediaItemCount ?: 0 > 0
+                    (currentPlayer?.mediaItemCount ?: 0) > 0
                 ) {
                     cancelFadeAndRestoreVolume()
                     currentPlayer?.play()
@@ -132,7 +147,10 @@ class PlaybackService : MediaSessionService() {
             },
             onRouteChanged = {
                 updateBalanceBypass()
-                audioController?.applySettings(currentSettings, currentPlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET)
+                audioController?.applySettings(
+                    currentSettings,
+                    currentPlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+                )
             }
         ).also { it.start() }
 
@@ -145,6 +163,17 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
         return mediaSession
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = currentPlayer
+        val keepAlive = player != null &&
+            player.playWhenReady &&
+            player.playbackState != Player.STATE_IDLE &&
+            player.playbackState != Player.STATE_ENDED
+        if (!keepAlive) {
+            stopSelf()
+        }
     }
 
     override fun onDestroy() {
@@ -165,6 +194,25 @@ class PlaybackService : MediaSessionService() {
             instance = null
         }
         super.onDestroy()
+    }
+
+    private fun ensurePlaybackNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val existing = nm.getNotificationChannel(CHANNEL_ID)
+            if (existing == null) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "Now Playing",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Playback controls and status"
+                    setShowBadge(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(channel)
+            }
+        }
     }
 
     fun applySettingsLive(newSettings: AppSettings) {
@@ -307,27 +355,37 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        // Fast local-file seek thresholds even when smartTrackBuffering is enabled.
         val loadControl = if (settings.smartTrackBuffering) {
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
                     /* minBufferMs = */ 15_000,
                     /* maxBufferMs = */ 60_000,
-                    /* bufferForPlaybackMs = */ 1_500,
-                    /* bufferForPlaybackAfterRebufferMs = */ 3_000
+                    /* bufferForPlaybackMs = */ 350,
+                    /* bufferForPlaybackAfterRebufferMs = */ 500
                 )
+                .setBackBuffer(/* backBufferDurationMs = */ 30_000, /* retainBackBufferFromKeyframe = */ true)
                 .build()
         } else {
-            DefaultLoadControl.Builder().build()
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 5_000,
+                    /* maxBufferMs = */ 20_000,
+                    /* bufferForPlaybackMs = */ 350,
+                    /* bufferForPlaybackAfterRebufferMs = */ 500
+                )
+                .setBackBuffer(/* backBufferDurationMs = */ 15_000, /* retainBackBufferFromKeyframe = */ true)
+                .build()
         }
 
-        return ExoPlayer.Builder(this, renderersFactory)
+        val player: ExoPlayer = ExoPlayer.Builder(this, renderersFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(buildMedia3AudioAttributes(settings), true)
             .build()
-            .apply {
-                skipSilenceEnabled = settings.skipSilence
-                addListener(playerListener)
-            }
+        player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+        player.skipSilenceEnabled = settings.skipSilence
+        player.addListener(playerListener)
+        return player
     }
 
     private fun rebuildPlayer(settings: AppSettings) {
@@ -368,6 +426,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
+        const val CHANNEL_ID = "cue_playback"
+
         @Volatile
         var instance: PlaybackService? = null
             private set
