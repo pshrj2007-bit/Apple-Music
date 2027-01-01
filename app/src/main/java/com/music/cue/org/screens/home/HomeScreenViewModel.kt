@@ -152,6 +152,9 @@ class HomeScreenViewModel(
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
+    private val _isPlayingIntended = MutableStateFlow(false)
+    val isPlayingIntended: StateFlow<Boolean> = _isPlayingIntended.asStateFlow()
+
     private val _shuffleEnabled = MutableStateFlow(false)
     val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
 
@@ -183,6 +186,12 @@ class HomeScreenViewModel(
         refreshSongs()
     }
 
+    private fun updatePlayingIntended(controller: Player) {
+        _isPlayingIntended.value = controller.playWhenReady &&
+            controller.playbackState != Player.STATE_ENDED &&
+            controller.playbackState != Player.STATE_IDLE
+    }
+
     fun initController(context: Context) {
         appContext = context.applicationContext
         val sessionToken = SessionToken(context, ComponentName(context, PlaybackService::class.java))
@@ -191,12 +200,23 @@ class HomeScreenViewModel(
             mediaController?.let { controller ->
                 _shuffleEnabled.value = controller.shuffleModeEnabled
                 _repeatMode.value = controller.repeatMode
+                _isPlaying.value = controller.isPlaying
+                updatePlayingIntended(controller)
                 controller.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         _isPlaying.value = isPlaying
+                        updatePlayingIntended(controller)
                         if (isPlaying) {
                             startProgressUpdate()
                         }
+                    }
+
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        updatePlayingIntended(controller)
+                    }
+
+                    override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                        updatePlayingIntended(controller)
                     }
 
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -208,12 +228,14 @@ class HomeScreenViewModel(
                             inspectTrackAsync(currentSong)
                         }
                         _duration.value = controller.duration.coerceAtLeast(0L)
+                        updatePlayingIntended(controller)
                     }
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (playbackState == Player.STATE_READY) {
                             _duration.value = controller.duration.coerceAtLeast(0L)
                         }
+                        updatePlayingIntended(controller)
                     }
 
                     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -801,9 +823,11 @@ class HomeScreenViewModel(
     fun togglePlayPause() {
         val service = PlaybackService.instance
         mediaController?.let {
-            if (it.isPlaying) {
+            if (it.playWhenReady && it.playbackState != Player.STATE_ENDED && it.playbackState != Player.STATE_IDLE) {
+                _isPlayingIntended.value = false
                 if (service != null) service.pauseWithOptionalFade() else it.pause()
             } else {
+                _isPlayingIntended.value = true
                 if (service != null) service.resumeImmediately() else it.play()
             }
         }

@@ -3,10 +3,13 @@ package com.music.cue.org.playback
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Build
+import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -18,11 +21,14 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.music.cue.org.MainActivity
 import com.music.cue.org.R
 import com.music.cue.org.utils.AppSettings
 import com.music.cue.org.utils.OutputPrecision
@@ -52,6 +58,10 @@ class PlaybackService : MediaSessionService() {
     private var fadeJob: Job? = null
     private var crossfadeMonitorJob: Job? = null
 
+    // Seek timing & crossfade safety state
+    private var lastSeekStartMs: Long = 0L
+    private var allowTrackIntroFadeIn: Boolean = false
+
     private val prefsChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key != null && key.startsWith("r6_")) {
             serviceScope.launch {
@@ -63,18 +73,64 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun playbackStateName(state: Int): String = when (state) {
+        Player.STATE_IDLE -> "STATE_IDLE"
+        Player.STATE_BUFFERING -> "STATE_BUFFERING"
+        Player.STATE_READY -> "STATE_READY"
+        Player.STATE_ENDED -> "STATE_ENDED"
+        else -> "STATE_$state"
+    }
+
+    private fun logSeekState(event: String, player: ExoPlayer?) {
+        if (player == null) return
+        val now = SystemClock.elapsedRealtime()
+        val delta = if (lastSeekStartMs > 0L) "+${now - lastSeekStartMs}ms" else "n/a"
+        val title = player.mediaMetadata.title?.toString().orEmpty()
+        Log.d(
+            SEEK_LOG_TAG,
+            "$event t=$now delta=$delta state=${playbackStateName(player.playbackState)} " +
+                "pwr=${player.playWhenReady} playing=${player.isPlaying} " +
+                "supp=${player.playbackSuppressionReason} session=${player.audioSessionId} " +
+                "pos=${player.currentPosition} title=\"$title\""
+        )
+    }
+
+    private val seekAnalyticsListener = object : AnalyticsListener {
+        override fun onAudioUnderrun(
+            eventTime: AnalyticsListener.EventTime,
+            bufferSize: Int,
+            bufferSizeMs: Long,
+            elapsedSinceLastFeedMs: Long
+        ) {
+            Log.d(
+                SEEK_LOG_TAG,
+                "AUDIO_UNDERRUN t=${SystemClock.elapsedRealtime()} bufBytes=$bufferSize " +
+                    "bufMs=$bufferSizeMs sinceFeedMs=$elapsedSinceLastFeedMs"
+            )
+        }
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            Log.d(SEEK_LOG_TAG, "AUDIO_SESSION_CHANGED session=$audioSessionId")
             if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId > 0) {
                 audioController?.rebindEffects(audioSessionId)
             }
         }
 
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            logSeekState("onPlayWhenReadyChanged(reason=$reason)", currentPlayer)
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            logSeekState("onIsPlayingChanged($isPlaying)", currentPlayer)
             if (isPlaying) {
                 userExplicitlyPaused = false
                 if (!isFadingVolume) {
                     currentPlayer?.volume = 1f
+                }
+                if (lastSeekStartMs > 0L) {
+                    lastSeekStartMs = 0L
                 }
                 startCrossfadeMonitor()
             } else {
@@ -82,15 +138,42 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                lastSeekStartMs = SystemClock.elapsedRealtime()
+                allowTrackIntroFadeIn = false
+                // Ensure manual seek never stays ducked by crossfade or pause fade
+                cancelFadeAndRestoreVolume()
+                logSeekState(
+                    "onPositionDiscontinuity(SEEK ${oldPosition.positionMs}->${newPosition.positionMs})",
+                    currentPlayer
+                )
+            }
+        }
+
+        override fun onAudioAttributesChanged(audioAttributes: AudioAttributes) {
+            Log.d(
+                SEEK_LOG_TAG,
+                "AUDIO_ATTRS_CHANGED usage=${audioAttributes.usage} contentType=${audioAttributes.contentType}"
+            )
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             // Immediately restore full volume on track change
             cancelFadeAndRestoreVolume()
+            allowTrackIntroFadeIn = (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
             val fmt = currentPlayer?.audioFormat
             audioController?.updateDecodedFormat(fmt)
             updateBalanceBypass()
+            logSeekState("onMediaItemTransition(reason=$reason)", currentPlayer)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            logSeekState("onPlaybackStateChanged(${playbackStateName(playbackState)})", currentPlayer)
             if (playbackState == Player.STATE_READY) {
                 audioController?.updateDecodedFormat(currentPlayer?.audioFormat)
             } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
@@ -99,6 +182,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            Log.w(SEEK_LOG_TAG, "onPlayerError code=${error.errorCodeName}", error)
             // If 32-bit float AudioTrack init fails, gracefully fall back to 16-bit PCM.
             if (currentSettings.outputPrecision == OutputPrecision.FLOAT_32) {
                 val fallback = currentSettings.copy(outputPrecision = OutputPrecision.PCM_16)
@@ -154,9 +238,21 @@ class PlaybackService : MediaSessionService() {
             }
         ).also { it.start() }
 
+        val sessionActivityIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val sessionActivityPendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            sessionActivityIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val player = buildPlayer(currentSettings)
         currentPlayer = player
-        mediaSession = MediaSession.Builder(this, player).build()
+        mediaSession = MediaSession.Builder(this, player)
+            .setSessionActivity(sessionActivityPendingIntent)
+            .build()
         audioController?.applySettings(currentSettings, player.audioSessionId)
         updateBalanceBypass()
     }
@@ -184,6 +280,7 @@ class PlaybackService : MediaSessionService() {
         audioController?.stop()
         audioController = null
         mediaSession?.run {
+            (player as? ExoPlayer)?.removeAnalyticsListener(seekAnalyticsListener)
             player.removeListener(playerListener)
             player.release()
             release()
@@ -199,6 +296,7 @@ class PlaybackService : MediaSessionService() {
     private fun ensurePlaybackNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            // Only create on fresh installs; never override user channel state.
             val existing = nm.getNotificationChannel(CHANNEL_ID)
             if (existing == null) {
                 val channel = NotificationChannel(
@@ -306,18 +404,22 @@ class PlaybackService : MediaSessionService() {
                 val dur = player.duration
                 val pos = player.currentPosition
                 val fadeMs = fadeSec * 1000L
+                val recentlySeeked = lastSeekStartMs > 0L || !allowTrackIntroFadeIn
                 if (dur > fadeMs * 2L && pos > 0L) {
                     val remaining = dur - pos
-                    if (remaining in 1..fadeMs && player.hasNextMediaItem()) {
+                    if (remaining in 1..fadeMs && player.hasNextMediaItem() && lastSeekStartMs == 0L) {
                         val frac = (remaining.toFloat() / fadeMs.toFloat()).coerceIn(0.08f, 1f)
                         if (!isFadingVolume) {
                             player.volume = frac
                         }
-                    } else if (pos < fadeMs && !isFadingVolume) {
+                    } else if (!recentlySeeked && pos < fadeMs && !isFadingVolume) {
                         val frac = (pos.toFloat() / fadeMs.toFloat()).coerceIn(0.15f, 1f)
                         player.volume = frac
                     } else if (!isFadingVolume && player.volume != 1f) {
                         player.volume = 1f
+                        if (pos >= fadeMs) {
+                            allowTrackIntroFadeIn = false
+                        }
                     }
                 }
                 delay(120L)
@@ -342,6 +444,10 @@ class PlaybackService : MediaSessionService() {
 
     private fun buildPlayer(settings: AppSettings): ExoPlayer {
         val enableFloat = settings.outputPrecision == OutputPrecision.FLOAT_32
+        val bufferSizeProvider = DefaultAudioTrackBufferSizeProvider.Builder()
+            .setMinPcmBufferDurationUs(500_000)
+            .setMaxPcmBufferDurationUs(1_000_000)
+            .build()
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
@@ -350,6 +456,7 @@ class PlaybackService : MediaSessionService() {
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloat)
+                    .setAudioTrackBufferSizeProvider(bufferSizeProvider)
                     .setAudioProcessors(arrayOf(balanceProcessor))
                     .build()
             }
@@ -385,6 +492,7 @@ class PlaybackService : MediaSessionService() {
         player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
         player.skipSilenceEnabled = settings.skipSilence
         player.addListener(playerListener)
+        player.addAnalyticsListener(seekAnalyticsListener)
         return player
     }
 
@@ -411,6 +519,7 @@ class PlaybackService : MediaSessionService() {
             newPlayer.playWhenReady = playWhenReady
         }
 
+        oldPlayer.removeAnalyticsListener(seekAnalyticsListener)
         oldPlayer.removeListener(playerListener)
         session.player = newPlayer
         currentPlayer = newPlayer
@@ -427,6 +536,7 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         const val CHANNEL_ID = "cue_playback"
+        private const val SEEK_LOG_TAG = "SeekPerf"
 
         @Volatile
         var instance: PlaybackService? = null

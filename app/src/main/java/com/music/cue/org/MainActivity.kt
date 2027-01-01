@@ -135,6 +135,7 @@ class MainActivity : ComponentActivity() {
                         val playbackSourceLabel by homeScreenViewModel.playbackSourceLabel.collectAsState()
                         val selectedSong by homeScreenViewModel.selectedSong.collectAsState()
                         val isPlaying by homeScreenViewModel.isPlaying.collectAsState()
+                        val isPlayingIntended by homeScreenViewModel.isPlayingIntended.collectAsState()
                         val shuffleEnabled by homeScreenViewModel.shuffleEnabled.collectAsState()
                         val repeatMode by homeScreenViewModel.repeatMode.collectAsState()
                         val currentPosition by homeScreenViewModel.currentPosition.collectAsState()
@@ -317,7 +318,7 @@ class MainActivity : ComponentActivity() {
                                 song = selectedSong,
                                 songs = playbackQueue,
                                 sourceLabel = playbackSourceLabel,
-                                isPlaying = isPlaying,
+                                isPlaying = isPlayingIntended,
                                 isFavorite = selectedSong?.id in favoriteIds,
                                 shuffleEnabled = shuffleEnabled,
                                 repeatMode = repeatMode,
