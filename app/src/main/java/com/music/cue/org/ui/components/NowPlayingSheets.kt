@@ -3,9 +3,20 @@ package com.music.cue.org.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +31,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -31,9 +44,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
@@ -43,13 +55,15 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Swipe
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -73,15 +87,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -89,15 +112,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.music.cue.org.data.AudioQualityInfo
 import com.music.cue.org.data.Song
 import com.music.cue.org.ui.theme.AppleBlueDock
+import com.music.cue.org.utils.LocalAppSettings
 import com.music.cue.org.utils.LrcParser
 import com.music.cue.org.utils.LyricLine
 import com.music.cue.org.utils.rememberHapticsManager
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -564,7 +590,12 @@ private fun SpecRow(label: String, value: String) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private data class QueueUiEntry(
+    val uid: Long,
+    val song: Song
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun QueueBottomSheet(
     queue: List<Song>,
@@ -576,6 +607,13 @@ fun QueueBottomSheet(
     onSongClick: (Song) -> Unit,
     onDismiss: () -> Unit,
     sourceLabel: String = "Library",
+    currentQueueIndex: Int = -1,
+    favoriteIds: Set<Long> = emptySet(),
+    playlists: List<String> = emptyList(),
+    onToggleFavoriteSong: ((Long) -> Unit)? = null,
+    onAddSongToPlaylist: ((Long, String) -> Unit)? = null,
+    onCreatePlaylistAndAddSong: ((Long, String) -> Boolean)? = null,
+    onOpenSongInfoFor: ((Song) -> Unit)? = null,
     onSelectQueueIndex: ((Int) -> Unit)? = null,
     onRemoveAt: ((Int) -> Song?)? = null,
     onInsertAt: ((Int, Song) -> Unit)? = null,
@@ -586,14 +624,75 @@ fun QueueBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
     val density = LocalDensity.current
+    val appSettings = LocalAppSettings.current
     val haptics = rememberHapticsManager()
     val thumbPx = with(density) { 42.dp.roundToPx() }
     val backdrop = LocalLiquidGlassBackdrop.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
 
     var multiSelectMode by remember { mutableStateOf(false) }
     var selectedIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
+
+    // Stable per-row UIDs so duplicate tracks never collide AND active drag gestures survive swaps
+    var nextUid by remember { mutableLongStateOf(1L) }
+    val uiEntries = remember { mutableStateListOf<QueueUiEntry>() }
+    var draggingUid by remember { mutableStateOf<Long?>(null) }
+    var draggingOffsetY by remember { mutableFloatStateOf(0f) }
+    var dragAutoScrollSpeed by remember { mutableFloatStateOf(0f) }
+    var dragPointerViewportY by remember { mutableFloatStateOf(0f) }
+    val edgeThresholdPx = with(density) { 64.dp.toPx() }
+    val maxAutoScrollPx = with(density) { 18.dp.toPx() }
+
+    // Synchronize local uiEntries whenever the external queue changes outside an active drag
+    LaunchedEffect(queue, draggingUid) {
+        if (draggingUid != null) return@LaunchedEffect
+        val currentMatches = uiEntries.size == queue.size &&
+            uiEntries.indices.all { i -> uiEntries[i].song.id == queue[i].id }
+        if (!currentMatches) {
+            val reusable = uiEntries.groupBy { it.song.id }.mapValues { it.value.toMutableList() }
+            val rebuilt = queue.map { song ->
+                val existing = reusable[song.id]?.removeFirstOrNull()
+                if (existing != null) existing.copy(song = song) else QueueUiEntry(uid = nextUid++, song = song)
+            }
+            uiEntries.clear()
+            uiEntries.addAll(rebuilt)
+        }
+    }
+
+    // Smooth edge auto-scrolling while dragging a queue row near the top or bottom edge
+    LaunchedEffect(draggingUid) {
+        if (draggingUid == null) {
+            dragAutoScrollSpeed = 0f
+            return@LaunchedEffect
+        }
+        while (draggingUid != null) {
+            val speed = dragAutoScrollSpeed
+            if (speed != 0f) {
+                val scrolled = listState.scrollBy(speed)
+                if (scrolled != 0f) {
+                    draggingOffsetY += scrolled
+                }
+            }
+            delay(16L)
+        }
+    }
+
+    // Long-press blurred context menu state
+    var contextMenuEntry by remember { mutableStateOf<QueueUiEntry?>(null) }
+    var playlistPickerSong by remember { mutableStateOf<Song?>(null) }
+
+    val resolvedActiveIndex = when {
+        currentQueueIndex in queue.indices -> currentQueueIndex
+        else -> queue.indexOfFirst { it.id == currentSongId }
+    }
+
+    val blurModifier = if (contextMenuEntry != null && !appSettings.reduceDynamicBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Modifier.blur(14.dp)
+    } else {
+        Modifier
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -615,6 +714,7 @@ fun QueueBottomSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(blurModifier)
                     .padding(bottom = 28.dp)
             ) {
                 Row(
@@ -774,7 +874,7 @@ fun QueueBottomSheet(
                     modifier = Modifier.padding(vertical = 4.dp)
                 )
 
-                if (queue.isEmpty()) {
+                if (uiEntries.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -784,17 +884,23 @@ fun QueueBottomSheet(
                         Text("Queue is empty", color = Color.White.copy(alpha = 0.6f))
                     }
                 } else {
-                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         itemsIndexed(
-                            items = queue,
-                            key = { idx, s -> "q_${s.id}_$idx" },
+                            items = uiEntries,
+                            key = { _, entry -> entry.uid },
                             contentType = { _, _ -> "queue_song" }
-                        ) { idx, item ->
-                            val isCurrent = item.id == currentSongId
+                        ) { idx, entry ->
+                            val item = entry.song
+                            val isCurrent = idx == resolvedActiveIndex
                             val isSelected = idx in selectedIndices
+                            val isDragging = draggingUid == entry.uid
 
                             val dismissState = rememberSwipeToDismissBoxState(
                                 confirmValueChange = { value ->
+                                    if (draggingUid != null) return@rememberSwipeToDismissBoxState false
                                     when (value) {
                                         SwipeToDismissBoxValue.EndToStart -> {
                                             if (onRemoveAt != null) {
@@ -807,6 +913,7 @@ fun QueueBottomSheet(
                                                             actionLabel = "Undo"
                                                         )
                                                         if (res == SnackbarResult.ActionPerformed) {
+                                                            haptics.confirm()
                                                             onInsertAt(idx, removed)
                                                         }
                                                     }
@@ -826,153 +933,247 @@ fun QueueBottomSheet(
                                 }
                             )
 
-                            SwipeToDismissBox(
-                                state = dismissState,
-                                enableDismissFromStartToEnd = !multiSelectMode && onPlayNextAt != null,
-                                enableDismissFromEndToStart = !multiSelectMode && onRemoveAt != null,
-                                backgroundContent = {
-                                    val dir = dismissState.dismissDirection
-                                    val bgColor by animateColorAsState(
-                                        targetValue = when (dir) {
-                                            SwipeToDismissBoxValue.StartToEnd -> AppleBlueDock.copy(alpha = 0.45f)
-                                            SwipeToDismissBoxValue.EndToStart -> Color(0xFFFF453A).copy(alpha = 0.45f)
-                                            else -> Color.Transparent
-                                        },
-                                        label = "queue_swipe_bg"
-                                    )
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(bgColor)
-                                            .padding(horizontal = 20.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = if (dir == SwipeToDismissBoxValue.EndToStart) Arrangement.End else Arrangement.Start
-                                    ) {
-                                        if (dir == SwipeToDismissBoxValue.StartToEnd) {
-                                            Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = "Play Next", tint = Color.White)
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Play Next", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        } else if (dir == SwipeToDismissBoxValue.EndToStart) {
-                                            Text("Remove", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Icon(Icons.Default.Delete, contentDescription = "Remove", tint = Color.White)
-                                        }
+                            val itemModifier = Modifier
+                                .zIndex(if (isDragging) 12f else 0f)
+                                .then(
+                                    if (!isDragging) {
+                                        Modifier.animateItem(
+                                            placementSpec = spring(
+                                                dampingRatio = 0.85f,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .graphicsLayer {
+                                    if (isDragging) {
+                                        translationY = draggingOffsetY
+                                        scaleX = 1.03f
+                                        scaleY = 1.03f
                                     }
                                 }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(
-                                            when {
-                                                isSelected -> AppleBlueDock.copy(alpha = 0.22f)
-                                                isCurrent -> Color.White.copy(alpha = 0.10f)
-                                                else -> SheetContainerColor.copy(alpha = 0.96f)
-                                            }
+
+                            Box(modifier = itemModifier) {
+                                SwipeToDismissBox(
+                                    state = dismissState,
+                                    enableDismissFromStartToEnd = !multiSelectMode && draggingUid == null && onPlayNextAt != null,
+                                    enableDismissFromEndToStart = !multiSelectMode && draggingUid == null && onRemoveAt != null,
+                                    backgroundContent = {
+                                        val dir = dismissState.dismissDirection
+                                        val bgColor by animateColorAsState(
+                                            targetValue = when (dir) {
+                                                SwipeToDismissBoxValue.StartToEnd -> AppleBlueDock.copy(alpha = 0.45f)
+                                                SwipeToDismissBoxValue.EndToStart -> Color(0xFFFF453A).copy(alpha = 0.45f)
+                                                else -> Color.Transparent
+                                            },
+                                            label = "queue_swipe_bg"
                                         )
-                                        .clickable {
-                                            haptics.tap()
-                                            if (multiSelectMode) {
-                                                selectedIndices = if (isSelected) selectedIndices - idx else selectedIndices + idx
-                                            } else {
-                                                if (onSelectQueueIndex != null) {
-                                                    onSelectQueueIndex(idx)
-                                                } else {
-                                                    onSongClick(item)
-                                                }
-                                                onDismiss()
-                                            }
-                                        }
-                                        .padding(horizontal = 16.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (multiSelectMode) {
-                                        Icon(
-                                            imageVector = if (isSelected) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                                            contentDescription = null,
-                                            tint = if (isSelected) AppleBlueDock else Color.White.copy(alpha = 0.6f),
+                                        Row(
                                             modifier = Modifier
-                                                .padding(end = 10.dp)
-                                                .size(20.dp)
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(Color.White.copy(alpha = 0.08f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (item.albumArtUri != null) {
-                                            val queueArtRequest = remember(item.albumArtUri, thumbPx) {
-                                                ImageRequest.Builder(context)
-                                                    .data(item.albumArtUri)
-                                                    .size(thumbPx, thumbPx)
-                                                    .build()
+                                                .fillMaxSize()
+                                                .background(bgColor)
+                                                .padding(horizontal = 20.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = if (dir == SwipeToDismissBoxValue.EndToStart) Arrangement.End else Arrangement.Start
+                                        ) {
+                                            if (dir == SwipeToDismissBoxValue.StartToEnd) {
+                                                Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = "Play Next", tint = Color.White)
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Play Next", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            } else if (dir == SwipeToDismissBoxValue.EndToStart) {
+                                                Text("Remove", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Icon(Icons.Default.Delete, contentDescription = "Remove", tint = Color.White)
                                             }
-                                            AsyncImage(
-                                                model = queueArtRequest,
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.matchParentSize()
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Default.MusicNote,
-                                                contentDescription = null,
-                                                tint = Color.White.copy(alpha = 0.6f),
-                                                modifier = Modifier.size(18.dp)
-                                            )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.title,
-                                            color = if (isCurrent) AppleBlueDock else Color.White,
-                                            fontSize = 15.sp,
-                                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = item.artist,
-                                            color = Color.White.copy(alpha = 0.62f),
-                                            fontSize = 13.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    if (!multiSelectMode && onMoveItem != null) {
-                                        IconButton(
-                                            enabled = idx > 0,
-                                            onClick = {
-                                                haptics.tap()
-                                                onMoveItem(idx, idx - 1)
-                                            },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (isDragging) {
+                                                    Modifier
+                                                        .padding(horizontal = 6.dp)
+                                                        .shadow(
+                                                            elevation = 16.dp,
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            ambientColor = Color.Black.copy(alpha = 0.7f),
+                                                            spotColor = Color.Black.copy(alpha = 0.85f)
+                                                        )
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(Color(0xFF28282E))
+                                                } else {
+                                                    Modifier.background(
+                                                        when {
+                                                            isSelected -> AppleBlueDock.copy(alpha = 0.22f)
+                                                            isCurrent -> Color.White.copy(alpha = 0.10f)
+                                                            else -> SheetContainerColor.copy(alpha = 0.96f)
+                                                        }
+                                                    )
+                                                }
+                                            )
+                                            .combinedClickable(
+                                                onClick = {
+                                                    haptics.tap()
+                                                    if (multiSelectMode) {
+                                                        selectedIndices = if (isSelected) selectedIndices - idx else selectedIndices + idx
+                                                    } else {
+                                                        if (onSelectQueueIndex != null) {
+                                                            onSelectQueueIndex(idx)
+                                                        } else {
+                                                            onSongClick(item)
+                                                        }
+                                                        onDismiss()
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    if (!multiSelectMode && draggingUid == null) {
+                                                        haptics.contextClick()
+                                                        contextMenuEntry = entry
+                                                    }
+                                                }
+                                            )
+                                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (multiSelectMode) {
                                             Icon(
-                                                imageVector = Icons.Default.ArrowUpward,
-                                                contentDescription = "Move up",
-                                                tint = Color.White.copy(alpha = if (idx > 0) 0.72f else 0.2f),
-                                                modifier = Modifier.size(16.dp)
+                                                imageVector = if (isSelected) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                                contentDescription = null,
+                                                tint = if (isSelected) AppleBlueDock else Color.White.copy(alpha = 0.6f),
+                                                modifier = Modifier
+                                                    .padding(end = 10.dp)
+                                                    .size(20.dp)
                                             )
                                         }
-                                        IconButton(
-                                            enabled = idx < queue.lastIndex,
-                                            onClick = {
-                                                haptics.tap()
-                                                onMoveItem(idx, idx + 1)
-                                            },
-                                            modifier = Modifier.size(28.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color.White.copy(alpha = 0.08f)),
+                                            contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.ArrowDownward,
-                                                contentDescription = "Move down",
-                                                tint = Color.White.copy(alpha = if (idx < queue.lastIndex) 0.72f else 0.2f),
-                                                modifier = Modifier.size(16.dp)
+                                            if (item.albumArtUri != null) {
+                                                val queueArtRequest = remember(item.albumArtUri, thumbPx) {
+                                                    ImageRequest.Builder(context)
+                                                        .data(item.albumArtUri)
+                                                        .size(thumbPx, thumbPx)
+                                                        .build()
+                                                }
+                                                AsyncImage(
+                                                    model = queueArtRequest,
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.matchParentSize()
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Default.MusicNote,
+                                                    contentDescription = null,
+                                                    tint = Color.White.copy(alpha = 0.6f),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.title,
+                                                color = if (isCurrent) AppleBlueDock else Color.White,
+                                                fontSize = 15.sp,
+                                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
+                                            Text(
+                                                text = item.artist,
+                                                color = Color.White.copy(alpha = 0.62f),
+                                                fontSize = 13.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (!multiSelectMode && onMoveItem != null) {
+                                            // Two-line '=' live drag-to-reorder handle
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .aspectRatio(1f)
+                                                    .pointerInput(entry.uid) {
+                                                        detectDragGestures(
+                                                            onDragStart = {
+                                                                haptics.contextClick()
+                                                                draggingUid = entry.uid
+                                                                draggingOffsetY = 0f
+                                                                dragAutoScrollSpeed = 0f
+                                                                val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == entry.uid }
+                                                                dragPointerViewportY = (info?.offset ?: 0) + ((info?.size ?: 0) / 2f)
+                                                            },
+                                                            onDragEnd = {
+                                                                draggingUid = null
+                                                                draggingOffsetY = 0f
+                                                                dragAutoScrollSpeed = 0f
+                                                            },
+                                                            onDragCancel = {
+                                                                draggingUid = null
+                                                                draggingOffsetY = 0f
+                                                                dragAutoScrollSpeed = 0f
+                                                            },
+                                                            onDrag = { change, dragAmount ->
+                                                                change.consume()
+                                                                draggingOffsetY += dragAmount.y
+                                                                val layoutInfo = listState.layoutInfo
+                                                                val currentIdx = uiEntries.indexOfFirst { it.uid == entry.uid }
+                                                                if (currentIdx == -1) return@detectDragGestures
+                                                                val currentItemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == entry.uid }
+                                                                val itemHeight = (currentItemInfo?.size ?: 160).coerceAtLeast(1)
+                                                                val centerY = (currentItemInfo?.offset ?: 0) + itemHeight / 2f + draggingOffsetY
+                                                                dragPointerViewportY = centerY
+
+                                                                // Edge auto-scroll calculation
+                                                                val viewportStart = layoutInfo.viewportStartOffset.toFloat()
+                                                                val viewportEnd = layoutInfo.viewportEndOffset.toFloat()
+                                                                dragAutoScrollSpeed = when {
+                                                                    centerY < viewportStart + edgeThresholdPx -> {
+                                                                        val factor = ((viewportStart + edgeThresholdPx - centerY) / edgeThresholdPx).coerceIn(0f, 1f)
+                                                                        -maxAutoScrollPx * factor
+                                                                    }
+                                                                    centerY > viewportEnd - edgeThresholdPx -> {
+                                                                        val factor = ((centerY - (viewportEnd - edgeThresholdPx)) / edgeThresholdPx).coerceIn(0f, 1f)
+                                                                        maxAutoScrollPx * factor
+                                                                    }
+                                                                    else -> 0f
+                                                                }
+
+                                                                // Live swap with neighbor when crossing half a row height
+                                                                if (draggingOffsetY > itemHeight * 0.52f && currentIdx < uiEntries.lastIndex) {
+                                                                    val nextIdx = currentIdx + 1
+                                                                    val moved = uiEntries.removeAt(currentIdx)
+                                                                    uiEntries.add(nextIdx, moved)
+                                                                    onMoveItem(currentIdx, nextIdx)
+                                                                    draggingOffsetY -= itemHeight
+                                                                    haptics.segmentTick()
+                                                                } else if (draggingOffsetY < -itemHeight * 0.52f && currentIdx > 0) {
+                                                                    val prevIdx = currentIdx - 1
+                                                                    val moved = uiEntries.removeAt(currentIdx)
+                                                                    uiEntries.add(prevIdx, moved)
+                                                                    onMoveItem(currentIdx, prevIdx)
+                                                                    draggingOffsetY += itemHeight
+                                                                    haptics.segmentTick()
+                                                                }
+                                                            }
+                                                        )
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                DragHandleTwoLineIcon(
+                                                    color = Color.White.copy(alpha = if (isDragging) 0.92f else 0.48f),
+                                                    modifier = Modifier.size(width = 22.dp, height = 12.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -988,7 +1189,254 @@ fun QueueBottomSheet(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 12.dp)
             )
+
+            // Blurred long-press context menu overlay with lifted track preview card
+            val activeMenuEntry = contextMenuEntry
+            if (activeMenuEntry != null) {
+                val menuSong = activeMenuEntry.song
+                val isMenuSongFav = menuSong.id in favoriteIds
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(Color.Black.copy(alpha = 0.52f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            haptics.tap()
+                            contextMenuEntry = null
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .padding(horizontal = 24.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {}
+                            )
+                    ) {
+                        // Lifted selected track preview card
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .shadow(
+                                    elevation = 20.dp,
+                                    shape = RoundedCornerShape(16.dp),
+                                    ambientColor = Color.Black.copy(alpha = 0.7f),
+                                    spotColor = Color.Black.copy(alpha = 0.85f)
+                                )
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF26262C).copy(alpha = 0.94f))
+                                .border(0.75.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = 0.10f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (menuSong.albumArtUri != null) {
+                                    AsyncImage(
+                                        model = remember(menuSong.albumArtUri, thumbPx) {
+                                            ImageRequest.Builder(context)
+                                                .data(menuSong.albumArtUri)
+                                                .size(thumbPx, thumbPx)
+                                                .build()
+                                        },
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.matchParentSize()
+                                    )
+                                } else {
+                                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.White.copy(alpha = 0.7f))
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = menuSong.title,
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${menuSong.artist} · ${menuSong.album}",
+                                    color = Color.White.copy(alpha = 0.65f),
+                                    fontSize = 12.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        // Frosted vertical popover: Like, Add to playlist, Song Info
+                        Column(
+                            modifier = Modifier
+                                .widthIn(min = 210.dp, max = 260.dp)
+                                .hazeGlassPill(
+                                    backdrop = backdrop,
+                                    cornerRadius = 18.dp,
+                                    tintColor = Color(0xFF1F1F24).copy(alpha = 0.78f),
+                                    fallbackColor = Color(0xFF232329).copy(alpha = 0.94f)
+                                )
+                                .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+                        ) {
+                            PopoverRow(
+                                icon = if (isMenuSongFav) Icons.Default.Star else Icons.Outlined.StarOutline,
+                                label = if (isMenuSongFav) "Unlike" else "Like",
+                                tint = if (isMenuSongFav) AppleBlueDock else Color.White
+                            ) {
+                                haptics.tap()
+                                onToggleFavoriteSong?.invoke(menuSong.id)
+                                contextMenuEntry = null
+                            }
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                            PopoverRow(
+                                icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                label = "Add to playlist"
+                            ) {
+                                haptics.tap()
+                                contextMenuEntry = null
+                                playlistPickerSong = menuSong
+                            }
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                            PopoverRow(
+                                icon = Icons.Default.Info,
+                                label = "Song Info"
+                            ) {
+                                haptics.tap()
+                                contextMenuEntry = null
+                                onOpenSongInfoFor?.invoke(menuSong)
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    val targetPlaylistSong = playlistPickerSong
+    if (targetPlaylistSong != null && onAddSongToPlaylist != null && onCreatePlaylistAndAddSong != null) {
+        var newName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { playlistPickerSong = null },
+            title = { Text("Add to playlist") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("New playlist name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            if (onCreatePlaylistAndAddSong(targetPlaylistSong.id, newName)) {
+                                haptics.confirm()
+                                playlistPickerSong = null
+                            }
+                        },
+                        enabled = newName.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Create & Add")
+                    }
+                    if (playlists.isNotEmpty()) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        playlists.forEach { name ->
+                            TextButton(
+                                onClick = {
+                                    haptics.tap()
+                                    onAddSongToPlaylist(targetPlaylistSong.id, name)
+                                    playlistPickerSong = null
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = name,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { playlistPickerSong = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DragHandleTwoLineIcon(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val stroke = 2.dp.toPx()
+        val y1 = size.height * 0.28f
+        val y2 = size.height * 0.72f
+        drawLine(
+            color = color,
+            start = Offset(0f, y1),
+            end = Offset(size.width, y1),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = color,
+            start = Offset(0f, y2),
+            end = Offset(size.width, y2),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+private fun PopoverRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color = Color.White,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint.copy(alpha = 0.90f),
+            modifier = Modifier.size(19.dp)
+        )
     }
 }
 
@@ -1292,3 +1740,222 @@ fun LyricsBottomSheet(
         }
     }
 }
+
+/**
+ * Floating right-aligned Haze 2 frosted vertical popover for the Now Playing `•••` menu.
+ * Features a centered top Star (Like) toggle and divider-separated rows:
+ * Add to playlist, Play next, Add to queue, Song Info, Sleep timer, Lyrics offset, Copy log.
+ */
+@Composable
+fun NowPlayingMorePopover(
+    song: Song,
+    isFavorite: Boolean,
+    playlists: List<String>,
+    qualityInfo: AudioQualityInfo?,
+    telemetry: com.music.cue.org.playback.PlaybackTelemetry,
+    outputRouteStatus: com.music.cue.org.utils.OutputRouteStatus,
+    bitPerfectStatus: com.music.cue.org.utils.BitPerfectStatus,
+    lyricOffsetMs: Long,
+    onToggleFavorite: () -> Unit,
+    onAddToPlaylist: (Long, String) -> Unit,
+    onCreatePlaylistAndAdd: (Long, String) -> Boolean,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit,
+    onOpenSongInfo: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onOpenLyricsOffset: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val haptics = rememberHapticsManager()
+    val backdrop = LocalLiquidGlassBackdrop.current
+    var showPlaylistDialog by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.28f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                haptics.tap()
+                onDismiss()
+            }
+            .statusBarsPadding()
+            .padding(top = 56.dp, end = 20.dp),
+        contentAlignment = Alignment.TopEnd
+    ) {
+        Column(
+            modifier = Modifier
+                .width(236.dp)
+                .shadow(
+                    elevation = 24.dp,
+                    shape = RoundedCornerShape(22.dp),
+                    ambientColor = Color.Black.copy(alpha = 0.65f),
+                    spotColor = Color.Black.copy(alpha = 0.80f)
+                )
+                .hazeGlassPill(
+                    backdrop = backdrop,
+                    cornerRadius = 22.dp,
+                    tintColor = Color(0xFF1C1C22).copy(alpha = 0.72f),
+                    fallbackColor = Color(0xFF202026).copy(alpha = 0.94f)
+                )
+                .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+        ) {
+            // Centered top Star (Like) toggle button
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        haptics.tap()
+                        onToggleFavorite()
+                    }
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Default.Star else Icons.Outlined.StarOutline,
+                        contentDescription = if (isFavorite) "Unlike" else "Like",
+                        tint = if (isFavorite) AppleBlueDock else Color.White,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    Text(
+                        text = if (isFavorite) "Liked" else "Like",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isFavorite) AppleBlueDock else Color.White.copy(alpha = 0.82f)
+                    )
+                }
+            }
+
+            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+            PopoverRow(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlist") {
+                haptics.tap()
+                showPlaylistDialog = true
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            PopoverRow(Icons.AutoMirrored.Filled.PlaylistPlay, "Play next") {
+                haptics.tap()
+                onPlayNext()
+                Toast.makeText(context, "Playing next", Toast.LENGTH_SHORT).show()
+                onDismiss()
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            PopoverRow(Icons.AutoMirrored.Filled.QueueMusic, "Add to queue") {
+                haptics.tap()
+                onAddToQueue()
+                Toast.makeText(context, "Added to queue", Toast.LENGTH_SHORT).show()
+                onDismiss()
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            PopoverRow(Icons.Default.Info, "Song Info") {
+                haptics.tap()
+                onDismiss()
+                onOpenSongInfo()
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            PopoverRow(Icons.Default.Bedtime, "Sleep timer") {
+                haptics.tap()
+                onDismiss()
+                onOpenSleepTimer()
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            PopoverRow(Icons.Default.Lyrics, "Lyrics offset") {
+                haptics.tap()
+                onDismiss()
+                onOpenLyricsOffset()
+            }
+            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            PopoverRow(Icons.Default.ContentCopy, "Copy log") {
+                haptics.confirm()
+                val logText = buildString {
+                    appendLine("=== Apple Music Offline Playback Log ===")
+                    appendLine("Track: ${song.title} — ${song.artist}")
+                    appendLine("Album: ${song.album}")
+                    appendLine("File: ${song.filePath}")
+                    appendLine("Format: ${qualityInfo?.codecLabel ?: song.fileExtension.uppercase()} | ${qualityInfo?.sampleRateHz ?: telemetry.activeSampleRateHz ?: "?"} Hz | ${qualityInfo?.bitDepth ?: "?"}-bit | ${qualityInfo?.bitrateBps?.let { "${(it + 500) / 1000} kbps" } ?: "?"}")
+                    appendLine("Output Route: ${outputRouteStatus.activeDeviceName} (fixedVol=${telemetry.isVolumeFixed})")
+                    appendLine("Encoding: ${telemetry.activeEncodingLabel ?: outputRouteStatus.encodingLabel}")
+                    appendLine("Bit-Perfect: ${bitPerfectStatus.active} (${bitPerfectStatus.title})")
+                    appendLine("ReplayGain: ${String.format(Locale.US, "%+.2f dB", telemetry.activeReplayGainDb)} bypass=${telemetry.replayGainBypassReason ?: "none"}")
+                    appendLine("Audio Session: #${telemetry.audioSessionId} | Buffer: ${telemetry.bufferedDurationMs} ms")
+                    appendLine("Lyric Offset: ${lyricOffsetMs} ms")
+                }
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("Playback Log", logText))
+                Toast.makeText(context, "Playback log copied", Toast.LENGTH_SHORT).show()
+                onDismiss()
+            }
+        }
+    }
+
+    if (showPlaylistDialog) {
+        var newName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showPlaylistDialog = false },
+            title = { Text("Add to playlist") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("New playlist name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            if (onCreatePlaylistAndAdd(song.id, newName)) {
+                                haptics.confirm()
+                                showPlaylistDialog = false
+                                onDismiss()
+                            }
+                        },
+                        enabled = newName.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Create & Add")
+                    }
+                    if (playlists.isNotEmpty()) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        playlists.forEach { name ->
+                            TextButton(
+                                onClick = {
+                                    haptics.tap()
+                                    onAddToPlaylist(song.id, name)
+                                    showPlaylistDialog = false
+                                    onDismiss()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = name,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showPlaylistDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+

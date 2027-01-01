@@ -4,17 +4,24 @@ import androidx.compose.runtime.Immutable
 import java.io.File
 
 @Immutable
+data class LyricWord(
+    val timestampMs: Long,
+    val text: String
+)
+
+@Immutable
 data class LyricLine(
     val timestampMs: Long,
     val text: String,
     val isInstrumental: Boolean = false,
-    val isBackgroundVocal: Boolean = false
+    val isBackgroundVocal: Boolean = false,
+    val words: List<LyricWord> = emptyList()
 )
 
 /**
  * Pure-Kotlin LRC parser supporting synced timestamps, multi-timestamp lines,
  * [offset:+/-ms], metadata header skipping, inline enhanced word-timing tag
- * stripping (<mm:ss.xx>), voice/agent marker stripping (v1:, [v1], <v ...>, bg:),
+ * parsing/stripping (<mm:ss.xx>), voice/agent marker stripping (v1:, [v1], <v ...>, bg:),
  * background-vocal flagging, standalone instrumental (♪) detection, escaped
  * punctuation decoding, plain-text fallback, and binary-search lookup.
  */
@@ -23,7 +30,7 @@ object LrcParser {
     private val TIMESTAMP_REGEX = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?]")
     private val OFFSET_REGEX = Regex("\\[offset:\\s*([+-]?\\d+)\\s*]", RegexOption.IGNORE_CASE)
     private val META_TAG_REGEX = Regex("^\\[[a-zA-Z]+:.*]$")
-    private val INLINE_WORD_TIME_REGEX = Regex("<\\d{1,3}:\\d{2}(?:[.:]\\d{1,3})?>")
+    private val INLINE_WORD_TIME_REGEX = Regex("<(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?>")
 
     // Voice/agent marker patterns (include \u00A0 non-breaking space as whitespace)
     private val INLINE_VOICE_XML_REGEX = Regex("</?v(?:[\\s\\u00A0]+[^>]*)?>", RegexOption.IGNORE_CASE)
@@ -65,14 +72,14 @@ object LrcParser {
             val matches = TIMESTAMP_REGEX.findAll(trimmed).toList()
             if (matches.isEmpty()) {
                 if (!META_TAG_REGEX.matches(trimmed)) {
-                    val line = buildLyricLine(-1L, trimmed)
+                    val line = buildLyricLine(-1L, trimmed, offsetMs)
                     if (line != null) plainLines.add(line)
                 }
                 return@forEach
             }
 
             val afterLastTag = trimmed.substring(matches.last().range.last + 1)
-            val templateLine = buildLyricLine(0L, afterLastTag) ?: return@forEach
+            val templateLine = buildLyricLine(0L, afterLastTag, offsetMs) ?: return@forEach
 
             matches.forEach { match ->
                 val minutes = match.groupValues[1].toLongOrNull() ?: return@forEach
@@ -86,7 +93,14 @@ object LrcParser {
                 }
                 val rawMs = minutes * 60_000L + seconds * 1_000L + millis
                 val shiftedMs = (rawMs - offsetMs).coerceAtLeast(0L)
-                syncedLines.add(templateLine.copy(timestampMs = shiftedMs))
+                val resolvedWords = if (templateLine.words.any { it.timestampMs < 0L }) {
+                    templateLine.words.map { w ->
+                        if (w.timestampMs < 0L) w.copy(timestampMs = shiftedMs) else w
+                    }
+                } else {
+                    templateLine.words
+                }
+                syncedLines.add(templateLine.copy(timestampMs = shiftedMs, words = resolvedWords))
             }
         }
 
@@ -97,7 +111,43 @@ object LrcParser {
         }
     }
 
-    private fun buildLyricLine(timestampMs: Long, rawText: String): LyricLine? {
+    private fun parseInlineWords(rawText: String, offsetMs: Long): List<LyricWord> {
+        val wordMatches = INLINE_WORD_TIME_REGEX.findAll(rawText).toList()
+        if (wordMatches.isEmpty()) return emptyList()
+        val parsed = mutableListOf<LyricWord>()
+        val leadingRaw = rawText.substring(0, wordMatches[0].range.first)
+        val leadingClean = decodeEscapedPunctuation(stripVoiceTags(leadingRaw))
+        if (leadingClean.isNotEmpty()) {
+            val withTrailingSpace = if (leadingRaw.endsWith(" ") && !leadingClean.endsWith(" ")) "$leadingClean " else leadingClean
+            parsed.add(LyricWord(timestampMs = -1L, text = withTrailingSpace))
+        }
+        for (i in wordMatches.indices) {
+            val match = wordMatches[i]
+            val minutes = match.groupValues[1].toLongOrNull() ?: continue
+            val seconds = match.groupValues[2].toLongOrNull() ?: continue
+            val fractionRaw = match.groupValues.getOrNull(3).orEmpty()
+            val millis = when (fractionRaw.length) {
+                0 -> 0L
+                1 -> (fractionRaw.toLongOrNull() ?: 0L) * 100L
+                2 -> (fractionRaw.toLongOrNull() ?: 0L) * 10L
+                else -> fractionRaw.take(3).toLongOrNull() ?: 0L
+            }
+            val rawMs = minutes * 60_000L + seconds * 1_000L + millis
+            val shiftedMs = (rawMs - offsetMs).coerceAtLeast(0L)
+            val start = match.range.last + 1
+            val end = if (i + 1 < wordMatches.size) wordMatches[i + 1].range.first else rawText.length
+            if (start >= end) continue
+            val segmentRaw = rawText.substring(start, end)
+            val segmentClean = decodeEscapedPunctuation(segmentRaw.replace(INLINE_VOICE_XML_REGEX, ""))
+            if (segmentClean.isNotEmpty()) {
+                parsed.add(LyricWord(timestampMs = shiftedMs, text = segmentClean))
+            }
+        }
+        return parsed
+    }
+
+    private fun buildLyricLine(timestampMs: Long, rawText: String, offsetMs: Long): LyricLine? {
+        val words = if (timestampMs >= 0L) parseInlineWords(rawText, offsetMs) else emptyList()
         val noInline = stripInlineTags(rawText)
         val hasBgPrefix = LEADING_BG_TAG_REGEX.containsMatchIn(noInline.trimStart())
         val cleaned = decodeEscapedPunctuation(stripVoiceTags(noInline))
@@ -105,11 +155,17 @@ object LrcParser {
         val isInstrumental = cleaned.any { it == '♪' || it == '♫' || it == '♩' || it == '♬' } &&
             INSTRUMENTAL_ONLY_REGEX.matches(cleaned)
         val isParenBg = cleaned.length >= 3 && cleaned.startsWith("(") && cleaned.endsWith(")")
+        val cleanedWords = if (!isInstrumental && words.size >= 2) {
+            words
+        } else {
+            emptyList()
+        }
         return LyricLine(
             timestampMs = timestampMs,
             text = if (isInstrumental) "♪" else cleaned,
             isInstrumental = isInstrumental,
-            isBackgroundVocal = !isInstrumental && (hasBgPrefix || isParenBg)
+            isBackgroundVocal = !isInstrumental && (hasBgPrefix || isParenBg),
+            words = cleanedWords
         )
     }
 

@@ -32,6 +32,12 @@ object EmbeddedLyricsReader {
     private const val MAX_ATOM_SCAN_BYTES = 16L * 1024L * 1024L
 
     private val cache = LruCache<String, List<LyricLine>>(MAX_CACHE_ENTRIES)
+    private val sourceCache = LruCache<String, String>(MAX_CACHE_ENTRIES)
+
+    fun getLyricsSource(song: Song): String? {
+        val cacheKey = "${song.contentUri}|${song.dateAdded}"
+        return sourceCache.get(cacheKey)
+    }
 
     suspend fun loadLyrics(
         context: Context,
@@ -49,6 +55,7 @@ object EmbeddedLyricsReader {
         val sidecar = LrcParser.loadForAudioPath(song.filePath)
         if (sidecar.isNotEmpty()) {
             cache.put(cacheKey, sidecar)
+            sourceCache.put(cacheKey, "Local lyrics")
             return@withContext sidecar
         }
 
@@ -63,6 +70,7 @@ object EmbeddedLyricsReader {
 
         if (embedded.isNotEmpty()) {
             cache.put(cacheKey, embedded)
+            sourceCache.put(cacheKey, "Embedded lyrics")
             return@withContext embedded
         }
 
@@ -73,6 +81,9 @@ object EmbeddedLyricsReader {
             emptyList()
         }
         cache.put(cacheKey, fromMeta)
+        if (fromMeta.isNotEmpty()) {
+            sourceCache.put(cacheKey, "Embedded lyrics")
+        }
         fromMeta
     }
 

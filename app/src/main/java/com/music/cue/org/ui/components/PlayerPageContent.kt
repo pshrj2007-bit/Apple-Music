@@ -50,14 +50,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import android.content.Intent
 import androidx.compose.material.icons.filled.Cast
-import androidx.compose.material.icons.filled.FastForward
-import androidx.compose.material.icons.filled.FastRewind
-import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
@@ -83,7 +82,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -91,9 +93,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
@@ -320,7 +326,9 @@ fun PlayerPageContent(
     lyricOffsetMs: Long = 0L,
     onAdjustLyricOffset: (Long) -> Unit = {},
     onResetLyricOffset: () -> Unit = {},
-    outputDeviceName: String = "This phone"
+    outputDeviceName: String = "This phone",
+    lyricsSourceLabel: String? = null,
+    showLyricOffsetBar: Boolean = false
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -436,6 +444,7 @@ fun PlayerPageContent(
         if (isSyncedLyrics) LrcParser.findActiveIndex(lyrics, (liveLyricsPositionMs + lyricOffsetMs).coerceAtLeast(0L)) else -1
     }
     val lyricsListState = rememberLazyListState()
+    var lyricsViewportHeightPx by remember { mutableFloatStateOf(0f) }
     var autoScrollPausedUntilMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     LaunchedEffect(lyricsListState.isScrollInProgress) {
         if (lyricsListState.isScrollInProgress) {
@@ -444,10 +453,16 @@ fun PlayerPageContent(
             lastLyricsInteractionMs = System.currentTimeMillis()
         }
     }
-    LaunchedEffect(activeLyricIndex, isLyricsMode) {
+    LaunchedEffect(activeLyricIndex, isLyricsMode, lyricsViewportHeightPx) {
         if (isLyricsMode && isSyncedLyrics && activeLyricIndex in lyrics.indices) {
             if (System.currentTimeMillis() >= autoScrollPausedUntilMs) {
-                lyricsListState.animateScrollToItem((activeLyricIndex - 1).coerceAtLeast(0))
+                // Glide active line into the upper-third focal area
+                val upperThirdOffset = -(lyricsViewportHeightPx * 0.24f).toInt()
+                if (appSettings.reduceAnimation) {
+                    lyricsListState.scrollToItem(index = activeLyricIndex, scrollOffset = upperThirdOffset)
+                } else {
+                    lyricsListState.animateScrollToItem(index = activeLyricIndex, scrollOffset = upperThirdOffset)
+                }
             }
         }
     }
@@ -513,6 +528,7 @@ fun PlayerPageContent(
 
             // Synced lyrics pane fading into freed center space when Lyrics mode is active
             if (lyricsMorph > 0.02f) {
+                lyricsViewportHeightPx = with(density) { (containerH - compactArtSize - 28.dp).coerceAtLeast(100.dp).toPx() }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -520,6 +536,13 @@ fun PlayerPageContent(
                         .graphicsLayer {
                             alpha = ((lyricsMorph - 0.12f) / 0.88f).coerceIn(0f, 1f)
                             translationY = lerp(26f, 0f, lyricsMorph)
+                        }
+                        .pointerInput(isLyricsMode) {
+                            detectTapGestures {
+                                haptics.tap()
+                                immersiveControlsHidden = !immersiveControlsHidden
+                                lastLyricsInteractionMs = System.currentTimeMillis()
+                            }
                         }
                 ) {
                     if (lyrics.isEmpty()) {
@@ -535,11 +558,12 @@ fun PlayerPageContent(
                             )
                         }
                     } else {
+                        val effectiveLyricsPosMs = (liveLyricsPositionMs + lyricOffsetMs).coerceAtLeast(0L)
                         Column(modifier = Modifier.fillMaxSize()) {
                             LazyColumn(
                                 state = lyricsListState,
-                                contentPadding = PaddingValues(vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                contentPadding = PaddingValues(top = 16.dp, bottom = 120.dp),
+                                verticalArrangement = Arrangement.spacedBy(20.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
@@ -553,13 +577,15 @@ fun PlayerPageContent(
                                     val distance = if (isSyncedLyrics && activeLyricIndex >= 0) {
                                         kotlin.math.abs(idx - activeLyricIndex)
                                     } else 0
+                                    val isBelowActive = isSyncedLyrics && activeLyricIndex >= 0 && idx > activeLyricIndex
                                     val lineAlpha by animateFloatAsState(
                                         targetValue = when {
                                             !isSyncedLyrics -> 0.88f
                                             isActive -> 1f
                                             line.isBackgroundVocal -> 0.34f
-                                            distance == 1 -> 0.56f
-                                            else -> 0.36f
+                                            distance == 1 -> if (isBelowActive) 0.58f else 0.44f
+                                            distance == 2 -> if (isBelowActive) 0.40f else 0.30f
+                                            else -> 0.24f
                                         },
                                         animationSpec = tween(if (appSettings.reduceAnimation) 0 else 240),
                                         label = "lyric_line_alpha"
@@ -570,18 +596,24 @@ fun PlayerPageContent(
                                         } else {
                                             when {
                                                 isActive -> 0f
-                                                idx > activeLyricIndex -> (distance.coerceAtMost(3) * 4f)
-                                                else -> -(distance.coerceAtMost(2) * 2f)
+                                                isBelowActive -> (distance.coerceAtMost(4) * 5f)
+                                                else -> -(distance.coerceAtMost(2) * 3f)
                                             }
                                         },
-                                        animationSpec = tween(if (appSettings.reduceAnimation) 0 else 260, easing = FastOutSlowInEasing),
+                                        animationSpec = tween(if (appSettings.reduceAnimation) 0 else 280, easing = FastOutSlowInEasing),
                                         label = "lyric_line_offset"
                                     )
-                                    val shouldBlurUnfocused = isSyncedLyrics &&
+                                    val canBlur = isSyncedLyrics &&
                                         !isActive &&
                                         appSettings.blurUnfocusedLyrics &&
                                         !appSettings.reduceDynamicBlur &&
                                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                                    val blurRadius = when {
+                                        !canBlur -> 0.dp
+                                        distance == 1 -> 1.0.dp
+                                        distance == 2 -> 2.0.dp
+                                        else -> 3.0.dp
+                                    }
 
                                     if (line.isInstrumental) {
                                         Row(
@@ -595,6 +627,8 @@ fun PlayerPageContent(
                                                     if (line.timestampMs >= 0L) {
                                                         Modifier.clickable {
                                                             haptics.contextClick()
+                                                            lastLyricsInteractionMs = System.currentTimeMillis()
+                                                            immersiveControlsHidden = false
                                                             seekOptimistic((line.timestampMs - lyricOffsetMs).coerceAtLeast(0L))
                                                         }
                                                     } else {
@@ -612,7 +646,7 @@ fun PlayerPageContent(
                                                         .clip(CircleShape)
                                                         .background(
                                                             if (isActive && !appSettings.disableBlendEffects) {
-                                                                androidx.compose.ui.graphics.lerp(Color.White, artworkAccent, 0.22f)
+                                                                androidx.compose.ui.graphics.lerp(Color.White, artworkAccent, 0.18f)
                                                             } else {
                                                                 Color.White
                                                             }
@@ -621,52 +655,103 @@ fun PlayerPageContent(
                                             }
                                         }
                                     } else {
-                                        Text(
-                                            text = line.text,
-                                            fontSize = when {
-                                                isActive -> 24.sp
-                                                line.isBackgroundVocal -> 17.sp
-                                                else -> 20.sp
-                                            },
-                                            fontWeight = if (line.isBackgroundVocal) FontWeight.Medium else FontWeight.Bold,
-                                            lineHeight = when {
-                                                isActive -> 34.sp
-                                                line.isBackgroundVocal -> 26.sp
-                                                else -> 29.sp
-                                            },
-                                            style = MaterialTheme.typography.titleLarge.copy(
-                                                textDirection = TextDirection.Content
-                                            ),
-                                            color = if (isActive && !appSettings.disableBlendEffects) {
-                                                androidx.compose.ui.graphics.lerp(Color.White, artworkAccent, 0.18f)
-                                            } else {
-                                                Color.White
-                                            },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .then(
-                                                    if (shouldBlurUnfocused) Modifier.blur(1.5.dp) else Modifier
-                                                )
-                                                .graphicsLayer {
-                                                    alpha = lineAlpha
-                                                    translationY = lineOffsetY
-                                                }
-                                                .then(
-                                                    if (line.timestampMs >= 0L) {
-                                                        Modifier.clickable {
-                                                            haptics.contextClick()
-                                                            seekOptimistic((line.timestampMs - lyricOffsetMs).coerceAtLeast(0L))
+                                        val activeWordColor = if (isActive && !appSettings.disableBlendEffects) {
+                                            androidx.compose.ui.graphics.lerp(Color.White, artworkAccent, 0.12f)
+                                        } else {
+                                            Color.White
+                                        }
+                                        val upcomingWordColor = Color.White.copy(alpha = 0.36f)
+                                        val hasWordTimings = isActive && line.words.size >= 2 && !appSettings.reduceAnimation
+                                        val lineNextTimestampMs = lyrics.getOrNull(idx + 1)?.timestampMs
+
+                                        val annotatedText = if (hasWordTimings) {
+                                            buildAnnotatedString {
+                                                line.words.forEachIndexed { wIdx, word ->
+                                                    val nextWordMs = line.words.getOrNull(wIdx + 1)?.timestampMs
+                                                        ?: lineNextTimestampMs
+                                                        ?: (word.timestampMs + 600L)
+                                                    val spanDuration = (nextWordMs - word.timestampMs).coerceAtLeast(120L)
+                                                    val wordColor = when {
+                                                        effectiveLyricsPosMs >= nextWordMs -> activeWordColor
+                                                        effectiveLyricsPosMs <= word.timestampMs -> upcomingWordColor
+                                                        else -> {
+                                                            val progress = ((effectiveLyricsPosMs - word.timestampMs).toFloat() / spanDuration.toFloat())
+                                                                .coerceIn(0f, 1f)
+                                                            androidx.compose.ui.graphics.lerp(upcomingWordColor, activeWordColor, progress)
                                                         }
-                                                    } else {
-                                                        Modifier
                                                     }
-                                                )
-                                                .padding(vertical = 3.dp)
+                                                    withStyle(SpanStyle(color = wordColor)) {
+                                                        append(word.text)
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            null
+                                        }
+
+                                        val lineTextModifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
+                                            )
+                                            .graphicsLayer {
+                                                alpha = if (hasWordTimings) 1f else lineAlpha
+                                                translationY = lineOffsetY
+                                            }
+                                            .then(
+                                                if (line.timestampMs >= 0L) {
+                                                    Modifier.clickable {
+                                                        haptics.contextClick()
+                                                        lastLyricsInteractionMs = System.currentTimeMillis()
+                                                        immersiveControlsHidden = false
+                                                        seekOptimistic((line.timestampMs - lyricOffsetMs).coerceAtLeast(0L))
+                                                    }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
+                                            .padding(vertical = 4.dp)
+
+                                        val lineStyle = MaterialTheme.typography.titleLarge.copy(
+                                            textDirection = TextDirection.Content,
+                                            textAlign = TextAlign.Start
                                         )
+                                        val lineFontSize = when {
+                                            isActive -> 26.sp
+                                            line.isBackgroundVocal -> 18.sp
+                                            else -> 21.sp
+                                        }
+                                        val lineHeightSp = when {
+                                            isActive -> 38.sp
+                                            line.isBackgroundVocal -> 28.sp
+                                            else -> 31.sp
+                                        }
+                                        val lineWeight = if (line.isBackgroundVocal) FontWeight.Medium else FontWeight.Bold
+
+                                        if (annotatedText != null) {
+                                            Text(
+                                                text = annotatedText,
+                                                fontSize = lineFontSize,
+                                                fontWeight = lineWeight,
+                                                lineHeight = lineHeightSp,
+                                                style = lineStyle,
+                                                modifier = lineTextModifier
+                                            )
+                                        } else {
+                                            Text(
+                                                text = line.text,
+                                                fontSize = lineFontSize,
+                                                fontWeight = lineWeight,
+                                                lineHeight = lineHeightSp,
+                                                style = lineStyle,
+                                                color = activeWordColor,
+                                                modifier = lineTextModifier
+                                            )
+                                        }
                                     }
                                 }
                             }
-                            if (isSyncedLyrics) {
+                            if (isSyncedLyrics && (showLyricOffsetBar || lyricOffsetMs != 0L)) {
                                 Spacer(modifier = Modifier.height(6.dp))
                                 val playerBackdrop = LocalLiquidGlassBackdrop.current
                                 Row(
@@ -691,6 +776,7 @@ fun PlayerPageContent(
                                             .clip(RoundedCornerShape(8.dp))
                                             .clickable {
                                                 haptics.segmentTick()
+                                                lastLyricsInteractionMs = System.currentTimeMillis()
                                                 onAdjustLyricOffset(-100L)
                                             }
                                             .padding(horizontal = 8.dp, vertical = 2.dp)
@@ -704,6 +790,7 @@ fun PlayerPageContent(
                                             .clip(RoundedCornerShape(8.dp))
                                             .clickable {
                                                 haptics.confirm()
+                                                lastLyricsInteractionMs = System.currentTimeMillis()
                                                 onResetLyricOffset()
                                             }
                                             .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -717,6 +804,7 @@ fun PlayerPageContent(
                                             .clip(RoundedCornerShape(8.dp))
                                             .clickable {
                                                 haptics.segmentTick()
+                                                lastLyricsInteractionMs = System.currentTimeMillis()
                                                 onAdjustLyricOffset(100L)
                                             }
                                             .padding(horizontal = 8.dp, vertical = 2.dp)
@@ -764,7 +852,11 @@ fun PlayerPageContent(
                         )
                     }
                     ActionCircleButton(
-                        onClick = onToggleFavorite,
+                        onClick = {
+                            haptics.tap()
+                            lastLyricsInteractionMs = System.currentTimeMillis()
+                            onToggleFavorite()
+                        },
                         contentDescription = if (isFavorite) "Remove favorite" else "Favorite",
                         icon = {
                             Icon(
@@ -777,14 +869,30 @@ fun PlayerPageContent(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     ActionCircleButton(
-                        onClick = onOpenMore,
-                        contentDescription = "More options",
+                        onClick = {
+                            haptics.tap()
+                            lastLyricsInteractionMs = System.currentTimeMillis()
+                            val shareText = buildString {
+                                append("${song.title} — ${song.artist}")
+                                if (activeLyricIndex in lyrics.indices && !lyrics[activeLyricIndex].isInstrumental) {
+                                    append("\n\n“${lyrics[activeLyricIndex].text}”")
+                                }
+                            }
+                            runCatching {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Share lyrics"))
+                            }
+                        },
+                        contentDescription = "Share lyrics",
                         icon = {
                             Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = "More options",
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share lyrics",
                                 tint = Color.White,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     )
@@ -1034,6 +1142,20 @@ fun PlayerPageContent(
                     Color.White.copy(alpha = 0.58f)
                 }
 
+                // Brief offline lyrics status line above the scrubber when local/embedded lyrics are present
+                if (!lyricsSourceLabel.isNullOrBlank() && lyrics.isNotEmpty()) {
+                    Text(
+                        text = lyricsSourceLabel,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.50f),
+                        maxLines = 1,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(bottom = 4.dp)
+                    )
+                }
+
                 // Sleek capsule scrubber with ExoPlayer scrubbing mode
                 CapsuleBarSlider(
                     value = progressFraction,
@@ -1059,7 +1181,7 @@ fun PlayerPageContent(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // 3-part row: Elapsed | Centered Headphone + Quality Badge | Remaining
+                // 3-part row: Elapsed | Flat [ic_lossless_wave] Lossless label | Remaining
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1076,44 +1198,24 @@ fun PlayerPageContent(
                         audioQuality?.tier == AudioQualityTier.LOSSLESS ||
                         (audioQuality == null && song.isLossless)
                     val badgeText = audioQuality?.badgeLabel ?: if (song.isLossless) "Lossless" else "High quality"
-                    val pillContentColor = if (appSettings.disableBlendEffects) Color.White else Color.White.copy(alpha = 0.85f)
-                    val isGlassyTheme = appSettings.playerTheme == PlayerTheme.GLASSY
-                    val playerBackdrop = LocalLiquidGlassBackdrop.current
+                    val labelContentColor = if (appSettings.disableBlendEffects) Color.White else Color.White.copy(alpha = 0.80f)
 
                     Row(
                         modifier = Modifier
-                            .then(
-                                if (isGlassyTheme) {
-                                    Modifier.hazeGlassPill(
-                                        backdrop = playerBackdrop,
-                                        cornerRadius = 10.dp,
-                                        clear = true,
-                                        tintColor = Color.White.copy(alpha = 0.10f),
-                                        fallbackColor = Color.White.copy(alpha = 0.16f)
-                                    )
-                                } else {
-                                    Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color.White.copy(alpha = 0.14f))
-                                }
-                            )
-                            .clickable(onClick = onOpenSpecs)
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                haptics.tap()
+                                onOpenSpecs()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Headphones,
-                            contentDescription = null,
-                            tint = pillContentColor,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
                         if (isLosslessTier) {
                             Image(
                                 painter = painterResource(id = R.drawable.ic_lossless_wave),
                                 contentDescription = null,
                                 contentScale = ContentScale.Fit,
-                                colorFilter = ColorFilter.tint(pillContentColor),
+                                colorFilter = ColorFilter.tint(labelContentColor),
                                 modifier = Modifier.size(width = 19.dp, height = 11.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
@@ -1122,7 +1224,7 @@ fun PlayerPageContent(
                             text = badgeText,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = pillContentColor,
+                            color = labelContentColor,
                             maxLines = 1
                         )
                     }
@@ -1141,7 +1243,7 @@ fun PlayerPageContent(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                // Oversized balanced transport controls with aspectRatio(1f) touch targets
+                // Oversized balanced rounded transport controls with aspectRatio(1f) touch targets
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1156,11 +1258,12 @@ fun PlayerPageContent(
                             .size(64.dp)
                             .aspectRatio(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.FastRewind,
-                            contentDescription = "Previous",
-                            tint = Color.White,
-                            modifier = Modifier.size(44.dp)
+                        RoundedSkipIcon(
+                            isNext = false,
+                            color = Color.White,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .aspectRatio(1f)
                         )
                     }
                     IconButton(
@@ -1172,12 +1275,21 @@ fun PlayerPageContent(
                             .size(76.dp)
                             .aspectRatio(1f)
                     ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = Color.White,
-                            modifier = Modifier.size(58.dp)
-                        )
+                        if (isPlaying) {
+                            RoundedPauseIcon(
+                                color = Color.White,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .aspectRatio(1f)
+                            )
+                        } else {
+                            RoundedPlayIcon(
+                                color = Color.White,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .aspectRatio(1f)
+                            )
+                        }
                     }
                     IconButton(
                         onClick = {
@@ -1188,11 +1300,12 @@ fun PlayerPageContent(
                             .size(64.dp)
                             .aspectRatio(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.FastForward,
-                            contentDescription = "Next",
-                            tint = Color.White,
-                            modifier = Modifier.size(44.dp)
+                        RoundedSkipIcon(
+                            isNext = true,
+                            color = Color.White,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .aspectRatio(1f)
                         )
                     }
                 }
@@ -1467,3 +1580,114 @@ private fun CapsuleBarSlider(
         }
     }
 }
+
+/**
+ * Softly rounded solid filled Play triangle matching Apple Music's transport aesthetic.
+ */
+@Composable
+private fun RoundedPlayIcon(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = minOf(w, h) * 0.14f
+        val path = Path().apply {
+            moveTo(w * 0.28f, h * 0.20f)
+            lineTo(w * 0.80f, h * 0.50f)
+            lineTo(w * 0.28f, h * 0.80f)
+            close()
+        }
+        drawPath(path = path, color = color, style = Fill)
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+/**
+ * Softly rounded twin solid vertical Pause bars matching Apple Music's transport aesthetic.
+ */
+@Composable
+private fun RoundedPauseIcon(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val barW = w * 0.24f
+        val barH = h * 0.72f
+        val topY = (h - barH) / 2f
+        val radius = CornerRadius(barW * 0.36f, barW * 0.36f)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.18f, topY),
+            size = Size(barW, barH),
+            cornerRadius = radius
+        )
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.58f, topY),
+            size = Size(barW, barH),
+            cornerRadius = radius
+        )
+    }
+}
+
+/**
+ * Softly rounded twin solid double-triangle Previous / Next icons.
+ */
+@Composable
+private fun RoundedSkipIcon(
+    isNext: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = minOf(w, h) * 0.11f
+        val tri1 = Path()
+        val tri2 = Path()
+        if (isNext) {
+            tri1.apply {
+                moveTo(w * 0.14f, h * 0.29f)
+                lineTo(w * 0.48f, h * 0.50f)
+                lineTo(w * 0.14f, h * 0.71f)
+                close()
+            }
+            tri2.apply {
+                moveTo(w * 0.50f, h * 0.29f)
+                lineTo(w * 0.84f, h * 0.50f)
+                lineTo(w * 0.50f, h * 0.71f)
+                close()
+            }
+        } else {
+            tri1.apply {
+                moveTo(w * 0.50f, h * 0.29f)
+                lineTo(w * 0.16f, h * 0.50f)
+                lineTo(w * 0.50f, h * 0.71f)
+                close()
+            }
+            tri2.apply {
+                moveTo(w * 0.86f, h * 0.29f)
+                lineTo(w * 0.52f, h * 0.50f)
+                lineTo(w * 0.86f, h * 0.71f)
+                close()
+            }
+        }
+        listOf(tri1, tri2).forEach { p ->
+            drawPath(path = p, color = color, style = Fill)
+            drawPath(
+                path = p,
+                color = color,
+                style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+    }
+}
+

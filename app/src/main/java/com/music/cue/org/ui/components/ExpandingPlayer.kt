@@ -132,7 +132,13 @@ fun ExpandingPlayer(
     onToggleStopAfterCurrentTrack: (Boolean) -> Unit = {},
     onCancelSleepTimer: () -> Unit = {},
     onSelectPlaybackSpeed: (Float) -> Unit = {},
-    isDockMorphed: Boolean = false
+    isDockMorphed: Boolean = false,
+    lyricsSourceLabel: String? = null,
+    currentQueueIndex: Int = -1,
+    favoriteIds: Set<Long> = emptySet(),
+    onToggleFavoriteSong: ((Long) -> Unit)? = null,
+    onPlaySongNext: ((Song) -> Unit)? = null,
+    onAddSongToQueue: ((Song) -> Unit)? = null
 ) {
     if (song == null) return
 
@@ -174,8 +180,10 @@ fun ExpandingPlayer(
     var isOffsetInitialized by remember { mutableStateOf(false) }
 
     var isLyricsMode by remember { mutableStateOf(false) }
+    var showLyricOffsetBar by remember(song.id) { mutableStateOf(false) }
     var showSpecsSheet by remember { mutableStateOf(false) }
     var showSongInfoSheet by remember { mutableStateOf(false) }
+    var songInfoTarget by remember { mutableStateOf<Song?>(null) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
@@ -551,6 +559,8 @@ fun ExpandingPlayer(
                                 lyricOffsetMs = lyricOffsetMs,
                                 onAdjustLyricOffset = onAdjustLyricOffset,
                                 onResetLyricOffset = onResetLyricOffset,
+                                lyricsSourceLabel = lyricsSourceLabel,
+                                showLyricOffsetBar = showLyricOffsetBar,
                                 outputDeviceName = if (outputRouteStatus.isUsbDevice && outputRouteStatus.activeDeviceName.isNotBlank()) {
                                     outputRouteStatus.activeDeviceName
                                 } else {
@@ -566,6 +576,34 @@ fun ExpandingPlayer(
                                         scaleY = s
                                     }
                             )
+
+                            if (showMoreSheet) {
+                                NowPlayingMorePopover(
+                                    song = song,
+                                    isFavorite = isFavorite,
+                                    playlists = playlists,
+                                    qualityInfo = audioQuality,
+                                    telemetry = telemetry,
+                                    outputRouteStatus = outputRouteStatus,
+                                    bitPerfectStatus = bitPerfectStatus,
+                                    lyricOffsetMs = lyricOffsetMs,
+                                    onToggleFavorite = onToggleFavorite,
+                                    onAddToPlaylist = onAddToPlaylist,
+                                    onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+                                    onPlayNext = { onPlaySongNext?.invoke(song) },
+                                    onAddToQueue = { onAddSongToQueue?.invoke(song) },
+                                    onOpenSongInfo = {
+                                        songInfoTarget = song
+                                        showSongInfoSheet = true
+                                    },
+                                    onOpenSleepTimer = { showSleepTimerSheet = true },
+                                    onOpenLyricsOffset = {
+                                        isLyricsMode = true
+                                        showLyricOffsetBar = true
+                                    },
+                                    onDismiss = { showMoreSheet = false }
+                                )
+                            }
                         }
                     }
                 }
@@ -585,10 +623,14 @@ fun ExpandingPlayer(
     }
 
     if (showSongInfoSheet) {
+        val targetInfoSong = songInfoTarget ?: song
         SongInfoSheet(
-            song = song,
-            qualityInfo = audioQuality,
-            onDismiss = { showSongInfoSheet = false }
+            song = targetInfoSong,
+            qualityInfo = if (targetInfoSong.id == song.id) audioQuality else null,
+            onDismiss = {
+                showSongInfoSheet = false
+                songInfoTarget = null
+            }
         )
     }
 
@@ -615,6 +657,16 @@ fun ExpandingPlayer(
         QueueBottomSheet(
             queue = songs,
             currentSongId = song.id,
+            currentQueueIndex = currentQueueIndex,
+            favoriteIds = favoriteIds,
+            playlists = playlists,
+            onToggleFavoriteSong = onToggleFavoriteSong,
+            onAddSongToPlaylist = onAddToPlaylist,
+            onCreatePlaylistAndAddSong = onCreatePlaylistAndAdd,
+            onOpenSongInfoFor = { target ->
+                songInfoTarget = target
+                showSongInfoSheet = true
+            },
             shuffleEnabled = shuffleEnabled,
             repeatMode = repeatMode,
             sourceLabel = sourceLabel,
@@ -628,32 +680,6 @@ fun ExpandingPlayer(
             onPlayNextAt = onPlayNextQueueAt,
             onClearQueue = onClearQueue,
             onDismiss = { showQueueSheet = false }
-        )
-    }
-
-    if (showMoreSheet) {
-        MoreActionsSheet(
-            song = song,
-            playlists = playlists,
-            onAddToPlaylist = onAddToPlaylist,
-            onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
-            onGoToAlbum = {
-                collapsePlayer()
-                onGoToAlbum(song)
-            },
-            onGoToArtist = {
-                collapsePlayer()
-                onGoToArtist(song)
-            },
-            onGoToFolder = {
-                collapsePlayer()
-                onGoToFolder(song)
-            },
-            onOpenSpecs = { showSpecsSheet = true },
-            onOpenSongInfo = { showSongInfoSheet = true },
-            onOpenSleepTimer = { showSleepTimerSheet = true },
-            onOpenPlaybackSpeed = { showSpeedSheet = true },
-            onDismiss = { showMoreSheet = false }
         )
     }
 

@@ -143,6 +143,9 @@ class HomeScreenViewModel(
     private val _playbackQueue = MutableStateFlow<List<Song>>(emptyList())
     val playbackQueue: StateFlow<List<Song>> = _playbackQueue.asStateFlow()
 
+    private val _currentQueueIndex = MutableStateFlow(0)
+    val currentQueueIndex: StateFlow<Int> = _currentQueueIndex.asStateFlow()
+
     private val _playbackSourceLabel = MutableStateFlow("Library")
     val playbackSourceLabel: StateFlow<String> = _playbackSourceLabel.asStateFlow()
 
@@ -186,6 +189,9 @@ class HomeScreenViewModel(
 
     private val _currentLyrics = MutableStateFlow<List<LyricLine>>(emptyList())
     val currentLyrics: StateFlow<List<LyricLine>> = _currentLyrics.asStateFlow()
+
+    private val _currentLyricsSource = MutableStateFlow<String?>(null)
+    val currentLyricsSource: StateFlow<String?> = _currentLyricsSource.asStateFlow()
 
     private val _currentLyricOffsetMs = MutableStateFlow(0L)
     val currentLyricOffsetMs: StateFlow<Long> = _currentLyricOffsetMs.asStateFlow()
@@ -237,7 +243,16 @@ class HomeScreenViewModel(
                     }
 
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                        val currentSong = _allSongs.value.find { it.contentUri == mediaItem?.mediaId }
+                        val queue = _playbackQueue.value
+                        val ctrlIdx = controller.currentMediaItemIndex
+                        val currentSong = if (ctrlIdx in queue.indices && queue[ctrlIdx].contentUri == mediaItem?.mediaId) {
+                            _currentQueueIndex.value = ctrlIdx
+                            queue[ctrlIdx]
+                        } else {
+                            val fallback = _allSongs.value.find { it.contentUri == mediaItem?.mediaId }
+                            if (ctrlIdx in queue.indices) _currentQueueIndex.value = ctrlIdx
+                            fallback
+                        }
                         if (currentSong != null) {
                             _selectedSong.value = currentSong
                             userPrefs.saveLastSongId(currentSong.id)
@@ -466,10 +481,20 @@ class HomeScreenViewModel(
         }
     }
 
+    fun playSongNext(song: Song) {
+        val current = _playbackQueue.value
+        val activeIdx = mediaController?.currentMediaItemIndex?.takeIf { it in current.indices }
+            ?: _currentQueueIndex.value.takeIf { it in current.indices }
+            ?: current.indexOfFirst { it.id == _selectedSong.value?.id }.coerceAtLeast(-1)
+        val insertIdx = (activeIdx + 1).coerceIn(0, current.size)
+        insertQueueItemAt(insertIdx, song)
+    }
+
     fun selectQueueIndex(index: Int) {
         val queue = _playbackQueue.value
         if (index !in queue.indices) return
         val song = queue[index]
+        _currentQueueIndex.value = index
         _selectedSong.value = song
         userPrefs.saveLastSongId(song.id)
         recordRecentlyPlayed(song.id)
@@ -487,6 +512,12 @@ class HomeScreenViewModel(
         if (index !in current.indices) return null
         val removed = current.removeAt(index)
         _playbackQueue.value = current
+        val activeIdx = _currentQueueIndex.value
+        if (index < activeIdx) {
+            _currentQueueIndex.value = (activeIdx - 1).coerceAtLeast(0)
+        } else if (activeIdx >= current.size) {
+            _currentQueueIndex.value = current.lastIndex.coerceAtLeast(0)
+        }
         mediaController?.let { controller ->
             if (index in 0 until controller.mediaItemCount) {
                 controller.removeMediaItem(index)
@@ -500,6 +531,10 @@ class HomeScreenViewModel(
         val safeIndex = index.coerceIn(0, current.size)
         current.add(safeIndex, song)
         _playbackQueue.value = current
+        val activeIdx = _currentQueueIndex.value
+        if (safeIndex <= activeIdx && current.size > 1) {
+            _currentQueueIndex.value = (activeIdx + 1).coerceAtMost(current.lastIndex)
+        }
         mediaController?.let { controller ->
             val ctrlIndex = safeIndex.coerceIn(0, controller.mediaItemCount)
             controller.addMediaItem(ctrlIndex, buildMediaItem(song))
@@ -512,6 +547,13 @@ class HomeScreenViewModel(
         val moved = current.removeAt(fromIndex)
         current.add(toIndex, moved)
         _playbackQueue.value = current
+        val activeIdx = _currentQueueIndex.value
+        _currentQueueIndex.value = when {
+            activeIdx == fromIndex -> toIndex
+            fromIndex < activeIdx && toIndex >= activeIdx -> activeIdx - 1
+            fromIndex > activeIdx && toIndex <= activeIdx -> activeIdx + 1
+            else -> activeIdx
+        }
         mediaController?.let { controller ->
             if (fromIndex in 0 until controller.mediaItemCount && toIndex in 0 until controller.mediaItemCount) {
                 controller.moveMediaItem(fromIndex, toIndex)
@@ -524,6 +566,7 @@ class HomeScreenViewModel(
         if (index !in current.indices) return
         val controller = mediaController
         val activeIdx = controller?.currentMediaItemIndex?.takeIf { it in current.indices }
+            ?: _currentQueueIndex.value.takeIf { it in current.indices }
             ?: current.indexOfFirst { it.id == _selectedSong.value?.id }.coerceAtLeast(0)
         val targetIdx = if (index < activeIdx) activeIdx else (activeIdx + 1).coerceAtMost(current.lastIndex)
         if (targetIdx != index) {
@@ -536,8 +579,10 @@ class HomeScreenViewModel(
         val activeSong = _selectedSong.value
         if (activeSong != null) {
             val activeIdx = mediaController?.currentMediaItemIndex?.takeIf { it in current.indices }
+                ?: _currentQueueIndex.value.takeIf { it in current.indices }
                 ?: current.indexOfFirst { it.id == activeSong.id }
             _playbackQueue.value = listOf(activeSong)
+            _currentQueueIndex.value = 0
             mediaController?.let { controller ->
                 if (activeIdx in 0 until controller.mediaItemCount) {
                     if (activeIdx + 1 < controller.mediaItemCount) {
@@ -550,6 +595,7 @@ class HomeScreenViewModel(
             }
         } else {
             _playbackQueue.value = emptyList()
+            _currentQueueIndex.value = 0
             mediaController?.clearMediaItems()
         }
     }
@@ -689,8 +735,10 @@ class HomeScreenViewModel(
         }
         if (cachedLyrics != null) {
             _currentLyrics.value = cachedLyrics
+            _currentLyricsSource.value = EmbeddedLyricsReader.getLyricsSource(song)
         } else {
             _currentLyrics.value = emptyList()
+            _currentLyricsSource.value = null
         }
 
         val ctx = appContext ?: return
@@ -708,9 +756,11 @@ class HomeScreenViewModel(
                     lyricsCache[song.id] = it
                 }
             }
+            val lyricsSource = if (lyrics.isNotEmpty()) EmbeddedLyricsReader.getLyricsSource(song) else null
             if (_selectedSong.value?.id == song.id) {
                 _currentAudioQuality.value = quality
                 _currentLyrics.value = lyrics
+                _currentLyricsSource.value = lyricsSource
                 withContext(Dispatchers.Main) {
                     PlaybackService.instance?.updateTrackReplayGain(
                         gainDb = quality.effectiveReplayGainDb(),
@@ -985,6 +1035,7 @@ class HomeScreenViewModel(
 
         mediaController?.let { controller ->
             val index = currentQueue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+            _currentQueueIndex.value = index
 
             val currentMediaId = controller.currentMediaItem?.mediaId
             if (currentMediaId == song.contentUri && customQueue == null) {

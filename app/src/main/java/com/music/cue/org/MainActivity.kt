@@ -132,6 +132,7 @@ class MainActivity : ComponentActivity() {
                         val sortOrder by homeScreenViewModel.sortOrder.collectAsState()
 
                         val playbackQueue by homeScreenViewModel.playbackQueue.collectAsState()
+                        val currentQueueIndex by homeScreenViewModel.currentQueueIndex.collectAsState()
                         val playbackSourceLabel by homeScreenViewModel.playbackSourceLabel.collectAsState()
                         val selectedSong by homeScreenViewModel.selectedSong.collectAsState()
                         val isPlaying by homeScreenViewModel.isPlaying.collectAsState()
@@ -142,6 +143,7 @@ class MainActivity : ComponentActivity() {
                         val duration by homeScreenViewModel.duration.collectAsState()
                         val currentAudioQuality by homeScreenViewModel.currentAudioQuality.collectAsState()
                         val currentLyrics by homeScreenViewModel.currentLyrics.collectAsState()
+                        val currentLyricsSource by homeScreenViewModel.currentLyricsSource.collectAsState()
                         val currentLyricOffsetMs by homeScreenViewModel.currentLyricOffsetMs.collectAsState()
                         val isRefreshing by homeScreenViewModel.isRefreshing.collectAsState()
                         val bitPerfectStatus by PlaybackEngineState.bitPerfectStatus.collectAsState()
@@ -451,7 +453,13 @@ class MainActivity : ComponentActivity() {
                                 onSelectPlaybackSpeed = { speed ->
                                     com.music.cue.org.playback.PlaybackService.instance?.setPlaybackSpeed(speed)
                                     homeScreenViewModel.updateAppSettings { it.copy(playbackSpeed = speed) }
-                                }
+                                },
+                                lyricsSourceLabel = currentLyricsSource,
+                                currentQueueIndex = currentQueueIndex,
+                                favoriteIds = favoriteIds,
+                                onToggleFavoriteSong = { id -> homeScreenViewModel.toggleFavorite(id) },
+                                onPlaySongNext = { s -> homeScreenViewModel.playSongNext(s) },
+                                onAddSongToQueue = { s -> homeScreenViewModel.addToQueue(listOf(s)) }
                             )
                         }
 
