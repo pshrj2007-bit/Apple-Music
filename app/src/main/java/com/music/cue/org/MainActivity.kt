@@ -151,6 +151,7 @@ class MainActivity : ComponentActivity() {
                         val stopAfterCurrentTrack by PlaybackEngineState.stopAfterCurrentTrack.collectAsState()
                         val playbackSpeed by PlaybackEngineState.playbackSpeed.collectAsState()
                         var showSettings by remember { mutableStateOf(false) }
+                        var showReplay by remember { mutableStateOf(false) }
 
                         val homeListState = remember { androidx.compose.foundation.lazy.LazyListState() }
                         val newListState = remember { androidx.compose.foundation.lazy.LazyListState() }
@@ -324,6 +325,7 @@ class MainActivity : ComponentActivity() {
                                     viewModel = homeScreenViewModel,
                                     onSongClick = {},
                                     onOpenSettings = { showSettings = true },
+                                    onOpenReplay = { showReplay = true },
                                     replaySnapshot = replaySnapshot,
                                     isRefreshing = isRefreshing
                                 )
@@ -469,6 +471,22 @@ class MainActivity : ComponentActivity() {
                                     onClose = { showSettings = false }
                                 )
                             }
+                        }
+
+                        if (showReplay) {
+                            com.music.cue.org.screens.replay.ReplayScreen(
+                                historyStore = historyStore,
+                                allSongs = allSongs,
+                                onPlayReplay = { replaySongs, source ->
+                                    homeScreenViewModel.onSongSelected(replaySongs.first(), replaySongs, source)
+                                    showReplay = false
+                                },
+                                onOpenSettings = {
+                                    showReplay = false
+                                    showSettings = true
+                                },
+                                onClose = { showReplay = false }
+                            )
                         }
                         }
                         }

@@ -551,6 +551,11 @@ fun ExpandingPlayer(
                                 lyricOffsetMs = lyricOffsetMs,
                                 onAdjustLyricOffset = onAdjustLyricOffset,
                                 onResetLyricOffset = onResetLyricOffset,
+                                outputDeviceName = if (outputRouteStatus.isUsbDevice && outputRouteStatus.activeDeviceName.isNotBlank()) {
+                                    outputRouteStatus.activeDeviceName
+                                } else {
+                                    "This phone"
+                                },
                                 modifier = Modifier
                                     .navigationBarsPadding()
                                     .graphicsLayer {
