@@ -59,6 +59,10 @@ class UserPrefs(context: Context) {
         private const val KEY_PINNED_PLAYLISTS = "r8_pinned_playlists"
         private const val KEY_HOME_SECTION_ORDER = "r8_home_section_order"
         private const val KEY_HIDDEN_HOME_SECTIONS = "r8_hidden_home_sections"
+
+        // Round 8 Phase B isolated keys
+        private const val KEY_COVER_ART_4X3 = "r8_cover_art_4x3"
+        private const val KEY_PLAYBACK_SPEED = "r8_playback_speed"
     }
 
     fun saveLastSongId(id: Long) {
@@ -287,6 +291,8 @@ class UserPrefs(context: Context) {
             playerTheme = PlayerTheme.fromKey(prefs.getString(KEY_PLAYER_THEME, null)),
             hideLyricsPreview = prefs.getBoolean(KEY_HIDE_LYRICS_PREVIEW, false),
             blurUnfocusedLyrics = prefs.getBoolean(KEY_BLUR_UNFOCUSED_LYRICS, true),
+            playbackSpeed = prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f),
+            coverArt4x3 = prefs.getBoolean(KEY_COVER_ART_4X3, false),
             homeSectionOrder = parseHomeSectionOrder(prefs.getString(KEY_HOME_SECTION_ORDER, null)),
             hiddenHomeSections = parseHiddenHomeSections(prefs.getStringSet(KEY_HIDDEN_HOME_SECTIONS, null))
         )
@@ -341,14 +347,32 @@ class UserPrefs(context: Context) {
             putBoolean(KEY_PROGRESSIVE_BLUR, s.progressiveBlur)
             putBoolean(KEY_FULLSCREEN_COVER, s.fullScreenCoverArt)
             putBoolean(KEY_FULLSCREEN_ALBUM, s.fullScreenAlbumCover)
+            putBoolean(KEY_COVER_ART_4X3, s.coverArt4x3)
             putBoolean(KEY_SHOW_TOTAL_DURATION, s.showTotalDuration)
             putString(KEY_PLAYER_THEME, s.playerTheme.key)
             putBoolean(KEY_HIDE_LYRICS_PREVIEW, s.hideLyricsPreview)
             putBoolean(KEY_BLUR_UNFOCUSED_LYRICS, s.blurUnfocusedLyrics)
+            putFloat(KEY_PLAYBACK_SPEED, s.playbackSpeed.coerceIn(0.5f, 2.0f))
             putString(KEY_HOME_SECTION_ORDER, normalizedOrder)
             putStringSet(KEY_HIDDEN_HOME_SECTIONS, hiddenKeys)
         }
     }
+
+    /** Per-device USB DAC volume memory (isolated key prefix). */
+    fun getUsbDacVolume(deviceKey: String): Int? {
+        if (deviceKey.isBlank()) return null
+        val key = "usb_vol_${sanitizeDeviceKey(deviceKey)}"
+        return if (prefs.contains(key)) prefs.getInt(key, -1).takeIf { it >= 0 } else null
+    }
+
+    fun saveUsbDacVolume(deviceKey: String, volume: Int) {
+        if (deviceKey.isBlank() || volume < 0) return
+        val key = "usb_vol_${sanitizeDeviceKey(deviceKey)}"
+        prefs.edit { putInt(key, volume) }
+    }
+
+    private fun sanitizeDeviceKey(raw: String): String =
+        raw.lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_').take(48)
 
     fun hasRequestedPostNotifications(): Boolean {
         return prefs.getBoolean("r6_notif_requested", false)

@@ -147,6 +147,9 @@ class MainActivity : ComponentActivity() {
                         val bitPerfectStatus by PlaybackEngineState.bitPerfectStatus.collectAsState()
                         val outputRouteStatus by PlaybackEngineState.outputRouteStatus.collectAsState()
                         val telemetry by PlaybackEngineState.telemetry.collectAsState()
+                        val sleepTimerRemainingSec by PlaybackEngineState.sleepTimerRemainingSec.collectAsState()
+                        val stopAfterCurrentTrack by PlaybackEngineState.stopAfterCurrentTrack.collectAsState()
+                        val playbackSpeed by PlaybackEngineState.playbackSpeed.collectAsState()
                         var showSettings by remember { mutableStateOf(false) }
 
                         val homeListState = remember { androidx.compose.foundation.lazy.LazyListState() }
@@ -391,7 +394,29 @@ class MainActivity : ComponentActivity() {
                                 onResetLyricOffset = { homeScreenViewModel.resetLyricOffset() },
                                 bitPerfectStatus = bitPerfectStatus,
                                 outputRouteStatus = outputRouteStatus,
-                                telemetry = telemetry
+                                telemetry = telemetry,
+                                sleepTimerRemainingSec = sleepTimerRemainingSec,
+                                stopAfterCurrentTrack = stopAfterCurrentTrack,
+                                playbackSpeed = playbackSpeed,
+                                onSelectQueueIndex = { idx -> homeScreenViewModel.selectQueueIndex(idx) },
+                                onRemoveQueueAt = { idx -> homeScreenViewModel.removeQueueItemAt(idx) },
+                                onInsertQueueAt = { idx, s -> homeScreenViewModel.insertQueueItemAt(idx, s) },
+                                onMoveQueueItem = { from, to -> homeScreenViewModel.moveQueueItem(from, to) },
+                                onPlayNextQueueAt = { idx -> homeScreenViewModel.moveQueueItemToNext(idx) },
+                                onClearQueue = { homeScreenViewModel.clearQueue() },
+                                onStartSleepTimerMinutes = { mins ->
+                                    com.music.cue.org.playback.PlaybackService.instance?.startSleepTimerMinutes(mins)
+                                },
+                                onToggleStopAfterCurrentTrack = { enabled ->
+                                    com.music.cue.org.playback.PlaybackService.instance?.setStopAfterCurrentTrack(enabled)
+                                },
+                                onCancelSleepTimer = {
+                                    com.music.cue.org.playback.PlaybackService.instance?.cancelSleepTimer()
+                                },
+                                onSelectPlaybackSpeed = { speed ->
+                                    com.music.cue.org.playback.PlaybackService.instance?.setPlaybackSpeed(speed)
+                                    homeScreenViewModel.updateAppSettings { it.copy(playbackSpeed = speed) }
+                                }
                             )
                         }
 

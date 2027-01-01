@@ -176,6 +176,15 @@ fun AppearanceSettingsScreen(
                 )
                 SettingsInsetDivider()
                 SettingsToggleRow(
+                    title = "4:3 cover art",
+                    subtitle = "Displays Now Playing artwork in a slightly wider 4:3 frame",
+                    checked = settings.coverArt4x3,
+                    onCheckedChange = { enabled ->
+                        onUpdateSettings { it.copy(coverArt4x3 = enabled) }
+                    }
+                )
+                SettingsInsetDivider()
+                SettingsToggleRow(
                     title = "Show total duration",
                     subtitle = "Displays total track length (4:13) instead of remaining (-3:58)",
                     checked = settings.showTotalDuration,

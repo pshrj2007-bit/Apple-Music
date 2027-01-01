@@ -114,7 +114,20 @@ fun ExpandingPlayer(
     onResetLyricOffset: () -> Unit = {},
     bitPerfectStatus: com.music.cue.org.utils.BitPerfectStatus = com.music.cue.org.utils.BitPerfectStatus(),
     outputRouteStatus: com.music.cue.org.utils.OutputRouteStatus = com.music.cue.org.utils.OutputRouteStatus(),
-    telemetry: com.music.cue.org.playback.PlaybackTelemetry = com.music.cue.org.playback.PlaybackTelemetry()
+    telemetry: com.music.cue.org.playback.PlaybackTelemetry = com.music.cue.org.playback.PlaybackTelemetry(),
+    sleepTimerRemainingSec: Int? = null,
+    stopAfterCurrentTrack: Boolean = false,
+    playbackSpeed: Float = 1.0f,
+    onSelectQueueIndex: ((Int) -> Unit)? = null,
+    onRemoveQueueAt: ((Int) -> Song?)? = null,
+    onInsertQueueAt: ((Int, Song) -> Unit)? = null,
+    onMoveQueueItem: ((Int, Int) -> Unit)? = null,
+    onPlayNextQueueAt: ((Int) -> Unit)? = null,
+    onClearQueue: (() -> Unit)? = null,
+    onStartSleepTimerMinutes: (Int) -> Unit = {},
+    onToggleStopAfterCurrentTrack: (Boolean) -> Unit = {},
+    onCancelSleepTimer: () -> Unit = {},
+    onSelectPlaybackSpeed: (Float) -> Unit = {}
 ) {
     if (song == null) return
 
@@ -124,6 +137,7 @@ fun ExpandingPlayer(
     val haptics = com.music.cue.org.utils.rememberHapticsManager()
     val coroutineScope = rememberCoroutineScope()
     val glassColors = remember { LiquidGlassDefaults.colors(isDark = true, emphasized = true) }
+    val playerBackdrop = rememberLiquidGlassBackdrop()
 
     val collapsedHeightPx = with(density) { DockLayoutDefaults.MiniPlayerHeight.toPx() }
     val bottomMarginPx = with(density) { DockLayoutDefaults.MiniPlayerBottomOffset.toPx() }
@@ -142,6 +156,9 @@ fun ExpandingPlayer(
 
     var isLyricsMode by remember { mutableStateOf(false) }
     var showSpecsSheet by remember { mutableStateOf(false) }
+    var showSongInfoSheet by remember { mutableStateOf(false) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showSpeedSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showMoreSheet by remember { mutableStateOf(false) }
     var showOutputDialog by remember { mutableStateOf(false) }
@@ -365,21 +382,35 @@ fun ExpandingPlayer(
                             }
                     )
 
-                    // Dedicated full-bleed blurred background artwork layer (API 31+ blur only here)
+                    // Dedicated full-bleed blurred background artwork / Glassy mesh layer (Haze 2 source)
                     if (f > 0.04f) {
+                        val accentColor = com.music.cue.org.ui.theme.rememberArtworkAccentTint(
+                            artworkUri = song.albumArtUri,
+                            fallback = AppleBlueDock
+                        )
+                        val isGlassy = appSettings.playerTheme == PlayerTheme.GLASSY
+                        val isSimple = appSettings.playerTheme == PlayerTheme.SIMPLE
+
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .liquidGlassBackdropSource(playerBackdrop)
                                 .graphicsLayer { alpha = ((f - 0.04f) / 0.56f).coerceIn(0f, 1f) }
                         ) {
-                            if (song.albumArtUri != null && appSettings.playerTheme != PlayerTheme.SIMPLE) {
+                            if (song.albumArtUri != null && !isSimple) {
                                 val useLiveBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                                     !appSettings.reduceDynamicBlur &&
                                     !appSettings.fullScreenCoverArt
                                 val bgModifier = if (useLiveBlur) {
                                     Modifier
                                         .fillMaxSize()
-                                        .blur(if (appSettings.playerTheme == PlayerTheme.LEGACY) 72.dp else 58.dp)
+                                        .blur(
+                                            when {
+                                                isGlassy -> 68.dp
+                                                appSettings.playerTheme == PlayerTheme.LEGACY -> 72.dp
+                                                else -> 58.dp
+                                            }
+                                        )
                                 } else {
                                     Modifier
                                         .fillMaxSize()
@@ -400,15 +431,24 @@ fun ExpandingPlayer(
                                     modifier = bgModifier
                                 )
                             }
+
+                            if (isGlassy && !appSettings.disableBlendEffects) {
+                                GlassyMeshBackdrop(
+                                    accent = accentColor,
+                                    animate = !appSettings.reduceAnimation && isExpanded,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .background(
                                         Brush.verticalGradient(
-                                            0.0f to Color.Black.copy(alpha = if (appSettings.playerTheme == PlayerTheme.SIMPLE) 0.92f else 0.48f),
-                                            0.45f to Color.Black.copy(alpha = if (appSettings.playerTheme == PlayerTheme.SIMPLE) 0.94f else 0.36f),
-                                            0.78f to Color.Black.copy(alpha = if (appSettings.playerTheme == PlayerTheme.SIMPLE) 0.96f else 0.64f),
-                                            1.0f to Color.Black.copy(alpha = 0.90f)
+                                            0.0f to Color.Black.copy(alpha = if (isSimple) 0.92f else if (isGlassy) 0.34f else 0.48f),
+                                            0.45f to Color.Black.copy(alpha = if (isSimple) 0.94f else if (isGlassy) 0.28f else 0.36f),
+                                            0.78f to Color.Black.copy(alpha = if (isSimple) 0.96f else if (isGlassy) 0.56f else 0.64f),
+                                            1.0f to Color.Black.copy(alpha = if (isGlassy) 0.84f else 0.90f)
                                         )
                                     )
                             )
@@ -442,40 +482,44 @@ fun ExpandingPlayer(
 
                     // Full expanded Now Playing screen (razor sharp, never blurred)
                     if (f > 0.18f) {
-                        PlayerPageContent(
-                            song = song,
-                            sourceLabel = sourceLabel,
-                            isPlaying = isPlaying,
-                            isFavorite = isFavorite,
-                            currentPosition = currentPosition,
-                            duration = duration,
-                            audioQuality = audioQuality,
-                            lyrics = lyrics,
-                            isLyricsMode = isLyricsMode,
-                            onCollapse = collapsePlayer,
-                            onTogglePlay = onTogglePlay,
-                            onNext = onNext,
-                            onPrevious = onPrevious,
-                            onSeek = onSeek,
-                            onToggleFavorite = onToggleFavorite,
-                            onOpenMore = { showMoreSheet = true },
-                            onOpenSpecs = { showSpecsSheet = true },
-                            onToggleLyrics = { isLyricsMode = !isLyricsMode },
-                            onOpenOutput = { showOutputDialog = true },
-                            onOpenQueue = { showQueueSheet = true },
-                            lyricOffsetMs = lyricOffsetMs,
-                            onAdjustLyricOffset = onAdjustLyricOffset,
-                            onResetLyricOffset = onResetLyricOffset,
-                            modifier = Modifier
-                                .navigationBarsPadding()
-                                .graphicsLayer {
-                                    val enterAlpha = ((f - 0.18f) / 0.68f).coerceIn(0f, 1f)
-                                    alpha = enterAlpha
-                                    val s = lerp(0.96f, 1f, enterAlpha)
-                                    scaleX = s
-                                    scaleY = s
-                                }
-                        )
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            LocalLiquidGlassBackdrop provides playerBackdrop
+                        ) {
+                            PlayerPageContent(
+                                song = song,
+                                sourceLabel = sourceLabel,
+                                isPlaying = isPlaying,
+                                isFavorite = isFavorite,
+                                currentPosition = currentPosition,
+                                duration = duration,
+                                audioQuality = audioQuality,
+                                lyrics = lyrics,
+                                isLyricsMode = isLyricsMode,
+                                onCollapse = collapsePlayer,
+                                onTogglePlay = onTogglePlay,
+                                onNext = onNext,
+                                onPrevious = onPrevious,
+                                onSeek = onSeek,
+                                onToggleFavorite = onToggleFavorite,
+                                onOpenMore = { showMoreSheet = true },
+                                onOpenSpecs = { showSpecsSheet = true },
+                                onToggleLyrics = { isLyricsMode = !isLyricsMode },
+                                onOpenOutput = { showOutputDialog = true },
+                                onOpenQueue = { showQueueSheet = true },
+                                lyricOffsetMs = lyricOffsetMs,
+                                onAdjustLyricOffset = onAdjustLyricOffset,
+                                onResetLyricOffset = onResetLyricOffset,
+                                modifier = Modifier
+                                    .navigationBarsPadding()
+                                    .graphicsLayer {
+                                        val enterAlpha = ((f - 0.18f) / 0.68f).coerceIn(0f, 1f)
+                                        alpha = enterAlpha
+                                        val s = lerp(0.96f, 1f, enterAlpha)
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                            )
+                        }
                     }
                 }
             }
@@ -493,15 +537,49 @@ fun ExpandingPlayer(
         )
     }
 
+    if (showSongInfoSheet) {
+        SongInfoSheet(
+            song = song,
+            qualityInfo = audioQuality,
+            onDismiss = { showSongInfoSheet = false }
+        )
+    }
+
+    if (showSleepTimerSheet) {
+        SleepTimerSheet(
+            remainingSeconds = sleepTimerRemainingSec,
+            stopAfterTrack = stopAfterCurrentTrack,
+            onStartMinutes = onStartSleepTimerMinutes,
+            onToggleStopAfterTrack = onToggleStopAfterCurrentTrack,
+            onCancel = onCancelSleepTimer,
+            onDismiss = { showSleepTimerSheet = false }
+        )
+    }
+
+    if (showSpeedSheet) {
+        PlaybackSpeedSheet(
+            currentSpeed = playbackSpeed,
+            onSelectSpeed = onSelectPlaybackSpeed,
+            onDismiss = { showSpeedSheet = false }
+        )
+    }
+
     if (showQueueSheet) {
         QueueBottomSheet(
             queue = songs,
             currentSongId = song.id,
             shuffleEnabled = shuffleEnabled,
             repeatMode = repeatMode,
+            sourceLabel = sourceLabel,
             onToggleShuffle = onToggleShuffle,
             onCycleRepeat = onCycleRepeat,
             onSongClick = onSongSelected,
+            onSelectQueueIndex = onSelectQueueIndex,
+            onRemoveAt = onRemoveQueueAt,
+            onInsertAt = onInsertQueueAt,
+            onMoveItem = onMoveQueueItem,
+            onPlayNextAt = onPlayNextQueueAt,
+            onClearQueue = onClearQueue,
             onDismiss = { showQueueSheet = false }
         )
     }
@@ -525,6 +603,9 @@ fun ExpandingPlayer(
                 onGoToFolder(song)
             },
             onOpenSpecs = { showSpecsSheet = true },
+            onOpenSongInfo = { showSongInfoSheet = true },
+            onOpenSleepTimer = { showSleepTimerSheet = true },
+            onOpenPlaybackSpeed = { showSpeedSheet = true },
             onDismiss = { showMoreSheet = false }
         )
     }
@@ -535,6 +616,81 @@ fun ExpandingPlayer(
             onDismiss = { showOutputDialog = false }
         )
     }
+}
+
+@Composable
+private fun GlassyMeshBackdrop(
+    accent: Color,
+    animate: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val phase = if (animate) {
+        val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "glassy_mesh")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 6.2831855f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                animation = tween(durationMillis = 18_000, easing = androidx.compose.animation.core.LinearEasing)
+            ),
+            label = "mesh_phase"
+        ).value
+    } else {
+        0f
+    }
+
+    val blob2 = remember(accent) {
+        Color(
+            red = (accent.red * 0.72f + 0.14f).coerceIn(0f, 1f),
+            green = (accent.green * 0.56f + 0.22f).coerceIn(0f, 1f),
+            blue = (accent.blue * 0.85f + 0.18f).coerceIn(0f, 1f),
+            alpha = 0.55f
+        )
+    }
+    val blob3 = remember(accent) {
+        Color(
+            red = (accent.red * 0.52f + 0.08f).coerceIn(0f, 1f),
+            green = (accent.green * 0.74f + 0.16f).coerceIn(0f, 1f),
+            blue = (accent.blue * 0.62f + 0.24f).coerceIn(0f, 1f),
+            alpha = 0.48f
+        )
+    }
+
+    Box(
+        modifier = modifier.drawBehind {
+            val w = size.width
+            val h = size.height
+            val sinP = kotlin.math.sin(phase)
+            val cosP = kotlin.math.cos(phase)
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(accent.copy(alpha = 0.62f), Color.Transparent),
+                    center = Offset(w * (0.24f + 0.10f * sinP), h * (0.22f + 0.08f * cosP)),
+                    radius = maxOf(w, h) * 0.68f
+                ),
+                center = Offset(w * (0.24f + 0.10f * sinP), h * (0.22f + 0.08f * cosP)),
+                radius = maxOf(w, h) * 0.68f
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(blob2, Color.Transparent),
+                    center = Offset(w * (0.78f - 0.10f * cosP), h * (0.42f + 0.10f * sinP)),
+                    radius = maxOf(w, h) * 0.64f
+                ),
+                center = Offset(w * (0.78f - 0.10f * cosP), h * (0.42f + 0.10f * sinP)),
+                radius = maxOf(w, h) * 0.64f
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(blob3, Color.Transparent),
+                    center = Offset(w * (0.46f + 0.12f * cosP), h * (0.82f - 0.08f * sinP)),
+                    radius = maxOf(w, h) * 0.72f
+                ),
+                center = Offset(w * (0.46f + 0.12f * cosP), h * (0.82f - 0.08f * sinP)),
+                radius = maxOf(w, h) * 0.72f
+            )
+        }
+    )
 }
 
 @Composable

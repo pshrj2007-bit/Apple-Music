@@ -60,6 +60,15 @@ object PlaybackEngineState {
     private val _telemetry = MutableStateFlow(PlaybackTelemetry())
     val telemetry: StateFlow<PlaybackTelemetry> = _telemetry.asStateFlow()
 
+    private val _sleepTimerRemainingSec = MutableStateFlow<Int?>(null)
+    val sleepTimerRemainingSec: StateFlow<Int?> = _sleepTimerRemainingSec.asStateFlow()
+
+    private val _stopAfterCurrentTrack = MutableStateFlow(false)
+    val stopAfterCurrentTrack: StateFlow<Boolean> = _stopAfterCurrentTrack.asStateFlow()
+
+    private val _playbackSpeed = MutableStateFlow(1.0f)
+    val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
+
     internal fun updateBitPerfect(status: BitPerfectStatus) {
         _bitPerfectStatus.value = status
     }
@@ -70,6 +79,18 @@ object PlaybackEngineState {
 
     internal fun updateTelemetry(telemetry: PlaybackTelemetry) {
         _telemetry.value = telemetry
+    }
+
+    internal fun updateSleepTimerRemaining(seconds: Int?) {
+        _sleepTimerRemainingSec.value = seconds
+    }
+
+    internal fun updateStopAfterCurrentTrack(enabled: Boolean) {
+        _stopAfterCurrentTrack.value = enabled
+    }
+
+    internal fun updatePlaybackSpeed(speed: Float) {
+        _playbackSpeed.value = speed.coerceIn(0.5f, 2.0f)
     }
 }
 

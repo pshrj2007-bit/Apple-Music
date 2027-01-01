@@ -6,14 +6,17 @@ import java.io.File
 @Immutable
 data class LyricLine(
     val timestampMs: Long,
-    val text: String
+    val text: String,
+    val isInstrumental: Boolean = false,
+    val isBackgroundVocal: Boolean = false
 )
 
 /**
  * Pure-Kotlin LRC parser supporting synced timestamps, multi-timestamp lines,
  * [offset:+/-ms], metadata header skipping, inline enhanced word-timing tag
  * stripping (<mm:ss.xx>), voice/agent marker stripping (v1:, [v1], <v ...>, bg:),
- * plain-text fallback, and binary-search lookup.
+ * background-vocal flagging, standalone instrumental (♪) detection, escaped
+ * punctuation decoding, plain-text fallback, and binary-search lookup.
  */
 object LrcParser {
 
@@ -24,9 +27,11 @@ object LrcParser {
 
     // Voice/agent marker patterns (include \u00A0 non-breaking space as whitespace)
     private val INLINE_VOICE_XML_REGEX = Regex("</?v(?:[\\s\\u00A0]+[^>]*)?>", RegexOption.IGNORE_CASE)
+    private val LEADING_BG_TAG_REGEX = Regex("^(?:[\\[({<]bg[\\])}>][\\s\\u00A0]*:?|bg[\\s\\u00A0]*[:\\-–])[\\s\\u00A0]*", RegexOption.IGNORE_CASE)
     private val LEADING_BRACKET_VOICE_REGEX = Regex("^[\\[({<](?:v[1-9]|bg)[\\])}>][\\s\\u00A0]*:?[\\s\\u00A0]*", RegexOption.IGNORE_CASE)
     private val LEADING_DELIM_VOICE_REGEX = Regex("^(?:v[1-9]|bg)[\\s\\u00A0]*[:\\-–][\\s\\u00A0]*", RegexOption.IGNORE_CASE)
     private val LEADING_SPACE_VOICE_REGEX = Regex("^v[1-9][\\s\\u00A0]+(?=\\S)", RegexOption.IGNORE_CASE)
+    private val INSTRUMENTAL_ONLY_REGEX = Regex("^[♪♫♩♬🎵🎶\\s·•.\\-–—]+$")
 
     fun loadForAudioPath(audioFilePath: String): List<LyricLine> {
         if (audioFilePath.isBlank()) return emptyList()
@@ -60,17 +65,14 @@ object LrcParser {
             val matches = TIMESTAMP_REGEX.findAll(trimmed).toList()
             if (matches.isEmpty()) {
                 if (!META_TAG_REGEX.matches(trimmed)) {
-                    val clean = stripVoiceTags(stripInlineTags(trimmed))
-                    if (clean.isNotEmpty()) {
-                        plainLines.add(LyricLine(timestampMs = -1L, text = clean))
-                    }
+                    val line = buildLyricLine(-1L, trimmed)
+                    if (line != null) plainLines.add(line)
                 }
                 return@forEach
             }
 
             val afterLastTag = trimmed.substring(matches.last().range.last + 1)
-            val text = stripVoiceTags(stripInlineTags(afterLastTag))
-            if (text.isEmpty()) return@forEach
+            val templateLine = buildLyricLine(0L, afterLastTag) ?: return@forEach
 
             matches.forEach { match ->
                 val minutes = match.groupValues[1].toLongOrNull() ?: return@forEach
@@ -84,7 +86,7 @@ object LrcParser {
                 }
                 val rawMs = minutes * 60_000L + seconds * 1_000L + millis
                 val shiftedMs = (rawMs - offsetMs).coerceAtLeast(0L)
-                syncedLines.add(LyricLine(timestampMs = shiftedMs, text = text))
+                syncedLines.add(templateLine.copy(timestampMs = shiftedMs))
             }
         }
 
@@ -93,6 +95,36 @@ object LrcParser {
         } else {
             plainLines
         }
+    }
+
+    private fun buildLyricLine(timestampMs: Long, rawText: String): LyricLine? {
+        val noInline = stripInlineTags(rawText)
+        val hasBgPrefix = LEADING_BG_TAG_REGEX.containsMatchIn(noInline.trimStart())
+        val cleaned = decodeEscapedPunctuation(stripVoiceTags(noInline))
+        if (cleaned.isEmpty()) return null
+        val isInstrumental = cleaned.any { it == '♪' || it == '♫' || it == '♩' || it == '♬' } &&
+            INSTRUMENTAL_ONLY_REGEX.matches(cleaned)
+        val isParenBg = cleaned.length >= 3 && cleaned.startsWith("(") && cleaned.endsWith(")")
+        return LyricLine(
+            timestampMs = timestampMs,
+            text = if (isInstrumental) "♪" else cleaned,
+            isInstrumental = isInstrumental,
+            isBackgroundVocal = !isInstrumental && (hasBgPrefix || isParenBg)
+        )
+    }
+
+    fun decodeEscapedPunctuation(text: String): String {
+        if (!text.contains('\\') && !text.contains('&')) return text
+        return text
+            .replace("\\\"", "\"")
+            .replace("\\'", "'")
+            .replace("\\&", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
     }
 
     fun stripInlineTags(text: String): String {

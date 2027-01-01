@@ -466,6 +466,94 @@ class HomeScreenViewModel(
         }
     }
 
+    fun selectQueueIndex(index: Int) {
+        val queue = _playbackQueue.value
+        if (index !in queue.indices) return
+        val song = queue[index]
+        _selectedSong.value = song
+        userPrefs.saveLastSongId(song.id)
+        recordRecentlyPlayed(song.id)
+        inspectTrackAsync(song)
+        mediaController?.let { controller ->
+            if (index in 0 until controller.mediaItemCount) {
+                controller.seekTo(index, 0L)
+                controller.play()
+            }
+        }
+    }
+
+    fun removeQueueItemAt(index: Int): Song? {
+        val current = _playbackQueue.value.toMutableList()
+        if (index !in current.indices) return null
+        val removed = current.removeAt(index)
+        _playbackQueue.value = current
+        mediaController?.let { controller ->
+            if (index in 0 until controller.mediaItemCount) {
+                controller.removeMediaItem(index)
+            }
+        }
+        return removed
+    }
+
+    fun insertQueueItemAt(index: Int, song: Song) {
+        val current = _playbackQueue.value.toMutableList()
+        val safeIndex = index.coerceIn(0, current.size)
+        current.add(safeIndex, song)
+        _playbackQueue.value = current
+        mediaController?.let { controller ->
+            val ctrlIndex = safeIndex.coerceIn(0, controller.mediaItemCount)
+            controller.addMediaItem(ctrlIndex, buildMediaItem(song))
+        }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val current = _playbackQueue.value.toMutableList()
+        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+        val moved = current.removeAt(fromIndex)
+        current.add(toIndex, moved)
+        _playbackQueue.value = current
+        mediaController?.let { controller ->
+            if (fromIndex in 0 until controller.mediaItemCount && toIndex in 0 until controller.mediaItemCount) {
+                controller.moveMediaItem(fromIndex, toIndex)
+            }
+        }
+    }
+
+    fun moveQueueItemToNext(index: Int) {
+        val current = _playbackQueue.value
+        if (index !in current.indices) return
+        val controller = mediaController
+        val activeIdx = controller?.currentMediaItemIndex?.takeIf { it in current.indices }
+            ?: current.indexOfFirst { it.id == _selectedSong.value?.id }.coerceAtLeast(0)
+        val targetIdx = if (index < activeIdx) activeIdx else (activeIdx + 1).coerceAtMost(current.lastIndex)
+        if (targetIdx != index) {
+            moveQueueItem(index, targetIdx)
+        }
+    }
+
+    fun clearQueue() {
+        val current = _playbackQueue.value
+        val activeSong = _selectedSong.value
+        if (activeSong != null) {
+            val activeIdx = mediaController?.currentMediaItemIndex?.takeIf { it in current.indices }
+                ?: current.indexOfFirst { it.id == activeSong.id }
+            _playbackQueue.value = listOf(activeSong)
+            mediaController?.let { controller ->
+                if (activeIdx in 0 until controller.mediaItemCount) {
+                    if (activeIdx + 1 < controller.mediaItemCount) {
+                        controller.removeMediaItems(activeIdx + 1, controller.mediaItemCount)
+                    }
+                    if (activeIdx > 0) {
+                        controller.removeMediaItems(0, activeIdx)
+                    }
+                }
+            }
+        } else {
+            _playbackQueue.value = emptyList()
+            mediaController?.clearMediaItems()
+        }
+    }
+
     fun refreshSongs(showIndicator: Boolean = false) {
         viewModelScope.launch {
             if (showIndicator) {

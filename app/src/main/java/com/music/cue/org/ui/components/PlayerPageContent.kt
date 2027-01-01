@@ -75,6 +75,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -90,6 +91,8 @@ import com.music.cue.org.data.Song
 import com.music.cue.org.utils.LocalAppSettings
 import com.music.cue.org.utils.LrcParser
 import com.music.cue.org.utils.LyricLine
+import com.music.cue.org.utils.PlayerTheme
+import dev.chrisbanes.haze.glass.ContinuousRoundedCornerShape
 import kotlinx.coroutines.delay
 
 @Composable
@@ -384,56 +387,134 @@ fun PlayerPageContent(
                                     contentType = { _, _ -> "lyric_line" }
                                 ) { idx, line ->
                                     val isActive = isSyncedLyrics && idx == activeLyricIndex
+                                    val distance = if (isSyncedLyrics && activeLyricIndex >= 0) {
+                                        kotlin.math.abs(idx - activeLyricIndex)
+                                    } else 0
                                     val lineAlpha by animateFloatAsState(
                                         targetValue = when {
                                             !isSyncedLyrics -> 0.88f
                                             isActive -> 1f
-                                            else -> 0.42f
+                                            line.isBackgroundVocal -> 0.34f
+                                            distance == 1 -> 0.56f
+                                            else -> 0.36f
                                         },
-                                        animationSpec = tween(if (appSettings.reduceAnimation) 0 else 220),
+                                        animationSpec = tween(if (appSettings.reduceAnimation) 0 else 240),
                                         label = "lyric_line_alpha"
+                                    )
+                                    val lineOffsetY by animateFloatAsState(
+                                        targetValue = if (appSettings.reduceAnimation || !isSyncedLyrics) {
+                                            0f
+                                        } else {
+                                            when {
+                                                isActive -> 0f
+                                                idx > activeLyricIndex -> (distance.coerceAtMost(3) * 4f)
+                                                else -> -(distance.coerceAtMost(2) * 2f)
+                                            }
+                                        },
+                                        animationSpec = tween(if (appSettings.reduceAnimation) 0 else 260, easing = FastOutSlowInEasing),
+                                        label = "lyric_line_offset"
                                     )
                                     val shouldBlurUnfocused = isSyncedLyrics &&
                                         !isActive &&
                                         appSettings.blurUnfocusedLyrics &&
                                         !appSettings.reduceDynamicBlur &&
                                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                                    Text(
-                                        text = line.text,
-                                        fontSize = if (isActive) 24.sp else 20.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        lineHeight = if (isActive) 30.sp else 26.sp,
-                                        color = if (isActive && !appSettings.disableBlendEffects) {
-                                            androidx.compose.ui.graphics.lerp(Color.White, artworkAccent, 0.18f)
-                                        } else {
-                                            Color.White
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .then(
-                                                if (shouldBlurUnfocused) Modifier.blur(1.5.dp) else Modifier
-                                            )
-                                            .graphicsLayer { alpha = lineAlpha }
-                                            .then(
-                                                if (line.timestampMs >= 0L) {
-                                                    Modifier.clickable {
-                                                        haptics.contextClick()
-                                                        seekOptimistic((line.timestampMs - lyricOffsetMs).coerceAtLeast(0L))
-                                                    }
-                                                } else {
-                                                    Modifier
+
+                                    if (line.isInstrumental) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .graphicsLayer {
+                                                    alpha = lineAlpha
+                                                    translationY = lineOffsetY
                                                 }
-                                            )
-                                    )
+                                                .then(
+                                                    if (line.timestampMs >= 0L) {
+                                                        Modifier.clickable {
+                                                            haptics.contextClick()
+                                                            seekOptimistic((line.timestampMs - lyricOffsetMs).coerceAtLeast(0L))
+                                                        }
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                                .padding(vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            repeat(3) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(if (isActive) 10.dp else 7.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (isActive && !appSettings.disableBlendEffects) {
+                                                                androidx.compose.ui.graphics.lerp(Color.White, artworkAccent, 0.22f)
+                                                            } else {
+                                                                Color.White
+                                                            }
+                                                        )
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Text(
+                                            text = line.text,
+                                            fontSize = when {
+                                                isActive -> 24.sp
+                                                line.isBackgroundVocal -> 17.sp
+                                                else -> 20.sp
+                                            },
+                                            fontWeight = if (line.isBackgroundVocal) FontWeight.Medium else FontWeight.Bold,
+                                            lineHeight = when {
+                                                isActive -> 34.sp
+                                                line.isBackgroundVocal -> 26.sp
+                                                else -> 29.sp
+                                            },
+                                            style = MaterialTheme.typography.titleLarge.copy(
+                                                textDirection = TextDirection.Content
+                                            ),
+                                            color = if (isActive && !appSettings.disableBlendEffects) {
+                                                androidx.compose.ui.graphics.lerp(Color.White, artworkAccent, 0.18f)
+                                            } else {
+                                                Color.White
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .then(
+                                                    if (shouldBlurUnfocused) Modifier.blur(1.5.dp) else Modifier
+                                                )
+                                                .graphicsLayer {
+                                                    alpha = lineAlpha
+                                                    translationY = lineOffsetY
+                                                }
+                                                .then(
+                                                    if (line.timestampMs >= 0L) {
+                                                        Modifier.clickable {
+                                                            haptics.contextClick()
+                                                            seekOptimistic((line.timestampMs - lyricOffsetMs).coerceAtLeast(0L))
+                                                        }
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                                .padding(vertical = 3.dp)
+                                        )
+                                    }
                                 }
                             }
                             if (isSyncedLyrics) {
                                 Spacer(modifier = Modifier.height(6.dp))
+                                val playerBackdrop = LocalLiquidGlassBackdrop.current
                                 Row(
                                     modifier = Modifier
                                         .align(Alignment.CenterHorizontally)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .hazeGlassPill(
+                                            backdrop = playerBackdrop,
+                                            cornerRadius = 16.dp,
+                                            tintColor = Color.White.copy(alpha = 0.08f),
+                                            fallbackColor = Color.White.copy(alpha = 0.12f)
+                                        )
                                         .padding(horizontal = 8.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -612,9 +693,16 @@ fun PlayerPageContent(
             }
 
             // Shared Hero Artwork (glides cleanly in Draw phase to top-left header slot)
+            val heroArtWidth = heroArtSize
+            val heroArtHeight = if (appSettings.coverArt4x3 && !isLyricsMode) {
+                (heroArtSize * 0.75f).coerceAtLeast(120.dp)
+            } else {
+                heroArtSize
+            }
+            val heroArtShape = remember { ContinuousRoundedCornerShape(18.dp) }
             Box(
                 modifier = Modifier
-                    .size(heroArtSize)
+                    .size(width = heroArtWidth, height = heroArtHeight)
                     .graphicsLayer {
                         transformOrigin = TransformOrigin(0f, 0f)
                         val pauseScale = lerp(artPauseScale, 1f, lyricsMorph)
@@ -628,11 +716,11 @@ fun PlayerPageContent(
                     }
                     .shadow(
                         elevation = lerp(if (isPlaying) 22f else 10f, 6f, lyricsMorph).dp,
-                        shape = RoundedCornerShape(15.dp),
+                        shape = heroArtShape,
                         ambientColor = Color.Black.copy(alpha = 0.65f),
                         spotColor = Color.Black.copy(alpha = 0.80f)
                     )
-                    .clip(RoundedCornerShape(15.dp))
+                    .clip(heroArtShape)
                     .background(Color(0xFF1F1F24))
                     .clickable(enabled = isLyricsMode, onClick = onToggleLyrics),
                 contentAlignment = Alignment.Center
@@ -665,27 +753,30 @@ fun PlayerPageContent(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Optional single-line live lyric preview when not in full Lyrics mode
+        // Optional full-line live lyric preview when not in full Lyrics mode (wraps without ... truncation)
         if (!appSettings.hideLyricsPreview && !isLyricsMode && lyrics.isNotEmpty()) {
-            val previewText = when {
-                isSyncedLyrics && activeLyricIndex in lyrics.indices -> lyrics[activeLyricIndex].text
-                else -> lyrics.firstOrNull()?.text.orEmpty()
+            val previewLine = when {
+                isSyncedLyrics && activeLyricIndex in lyrics.indices -> lyrics[activeLyricIndex]
+                else -> lyrics.firstOrNull()
             }
-            if (previewText.isNotBlank()) {
+            val previewText = previewLine?.text.orEmpty()
+            if (previewText.isNotBlank() && previewLine?.isInstrumental != true) {
                 Text(
                     text = previewText,
-                    fontSize = 13.sp,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
                     fontWeight = FontWeight.Medium,
-                    color = if (appSettings.disableBlendEffects) Color.White else Color.White.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        textDirection = TextDirection.Content
+                    ),
+                    color = if (appSettings.disableBlendEffects) Color.White else Color.White.copy(alpha = 0.78f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
                             maybeHaptic()
                             onToggleLyrics()
                         }
-                        .padding(bottom = 6.dp)
+                        .padding(bottom = 8.dp)
                 )
             }
         }
@@ -716,7 +807,7 @@ fun PlayerPageContent(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // 3-part row: Elapsed | Translucent Lossless Pill | Remaining
+        // 3-part row: Elapsed | Translucent / Haze 2 Glass Lossless Pill | Remaining
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -733,12 +824,27 @@ fun PlayerPageContent(
                 audioQuality?.tier == AudioQualityTier.LOSSLESS ||
                 (audioQuality == null && song.isLossless)
             val badgeText = audioQuality?.badgeLabel ?: if (song.isLossless) "Lossless" else "Standard"
-            val pillContentColor = if (appSettings.disableBlendEffects) Color.White else Color.White.copy(alpha = 0.80f)
+            val pillContentColor = if (appSettings.disableBlendEffects) Color.White else Color.White.copy(alpha = 0.85f)
+            val isGlassyTheme = appSettings.playerTheme == PlayerTheme.GLASSY
+            val playerBackdrop = LocalLiquidGlassBackdrop.current
 
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.White.copy(alpha = 0.16f))
+                    .then(
+                        if (isGlassyTheme) {
+                            Modifier.hazeGlassPill(
+                                backdrop = playerBackdrop,
+                                cornerRadius = 8.dp,
+                                clear = true,
+                                tintColor = Color.White.copy(alpha = 0.10f),
+                                fallbackColor = Color.White.copy(alpha = 0.16f)
+                            )
+                        } else {
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.White.copy(alpha = 0.16f))
+                        }
+                    )
                     .clickable(onClick = onOpenSpecs)
                     .padding(horizontal = 8.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -829,8 +935,17 @@ fun PlayerPageContent(
         Spacer(modifier = Modifier.height(26.dp))
 
         // Bottom 3 evenly-spaced utility icons: Lyrics quote-bubble | Cast/Output | Queue
+        val footerBackdrop = LocalLiquidGlassBackdrop.current
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (appSettings.playerTheme == PlayerTheme.GLASSY && footerBackdrop != null) {
+                        Modifier.hazeGlassCluster(spacing = 12.dp)
+                    } else {
+                        Modifier
+                    }
+                ),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {

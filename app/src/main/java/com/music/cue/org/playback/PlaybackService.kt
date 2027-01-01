@@ -16,6 +16,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -58,6 +59,9 @@ class PlaybackService : MediaSessionService() {
     private var isFadingVolume: Boolean = false
     private var fadeJob: Job? = null
     private var crossfadeMonitorJob: Job? = null
+    private var sleepTimerJob: Job? = null
+    private var stopAfterCurrentTrack: Boolean = false
+    private var lastUsbDeviceKey: String? = null
 
     // Seek timing & crossfade safety state
     private var lastSeekStartMs: Long = 0L
@@ -172,6 +176,14 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (stopAfterCurrentTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                stopAfterCurrentTrack = false
+                PlaybackEngineState.updateStopAfterCurrentTrack(false)
+                cancelFadeAndRestoreVolume()
+                currentPlayer?.pause()
+                userExplicitlyPaused = true
+                return
+            }
             // Immediately restore full volume on track change
             cancelFadeAndRestoreVolume()
             allowTrackIntroFadeIn = (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
@@ -241,6 +253,7 @@ class PlaybackService : MediaSessionService() {
                 }
             },
             onRouteChanged = {
+                syncUsbDacVolumeMemory()
                 updateBalanceBypass()
                 audioController?.applySettings(
                     currentSettings,
@@ -292,6 +305,7 @@ class PlaybackService : MediaSessionService() {
         runCatching { rawPrefs.unregisterOnSharedPreferenceChangeListener(prefsChangeListener) }
         fadeJob?.cancel()
         crossfadeMonitorJob?.cancel()
+        sleepTimerJob?.cancel()
         serviceScope.cancel()
         audioController?.stop()
         audioController = null
@@ -342,9 +356,11 @@ class PlaybackService : MediaSessionService() {
             currentPlayer?.let { player ->
                 runCatching {
                     player.skipSilenceEnabled = newSettings.skipSilence
+                    player.playbackParameters = PlaybackParameters(newSettings.playbackSpeed.coerceIn(0.5f, 2.0f))
                 }
                 player.setAudioAttributes(buildMedia3AudioAttributes(newSettings), true)
             }
+            PlaybackEngineState.updatePlaybackSpeed(newSettings.playbackSpeed)
             audioController?.applySettings(
                 newSettings,
                 currentPlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
@@ -356,6 +372,93 @@ class PlaybackService : MediaSessionService() {
                 crossfadeMonitorJob?.cancel()
             }
         }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        currentSettings = currentSettings.copy(playbackSpeed = clamped)
+        userPrefs.saveAppSettings(currentSettings)
+        currentPlayer?.let { player ->
+            runCatching { player.playbackParameters = PlaybackParameters(clamped) }
+        }
+        PlaybackEngineState.updatePlaybackSpeed(clamped)
+    }
+
+    fun startSleepTimerMinutes(minutes: Int) {
+        val totalSec = (minutes.coerceIn(1, 240)) * 60
+        sleepTimerJob?.cancel()
+        stopAfterCurrentTrack = false
+        PlaybackEngineState.updateStopAfterCurrentTrack(false)
+        PlaybackEngineState.updateSleepTimerRemaining(totalSec)
+
+        sleepTimerJob = serviceScope.launch {
+            var remaining = totalSec
+            val fadeStartSec = 30
+            while (remaining > 0) {
+                PlaybackEngineState.updateSleepTimerRemaining(remaining)
+                val player = currentPlayer
+                if (player != null && remaining <= fadeStartSec && player.isPlaying) {
+                    isFadingVolume = true
+                    val frac = (remaining.toFloat() / fadeStartSec.toFloat()).coerceIn(0f, 1f)
+                    player.volume = (baseVolumeScale() * frac).coerceIn(0f, 1f)
+                }
+                delay(1_000L)
+                remaining--
+            }
+            PlaybackEngineState.updateSleepTimerRemaining(null)
+            isFadingVolume = false
+            currentPlayer?.let { player ->
+                player.pause()
+                player.volume = baseVolumeScale()
+            }
+            userExplicitlyPaused = true
+        }
+    }
+
+    fun setStopAfterCurrentTrack(enabled: Boolean) {
+        if (enabled) {
+            cancelSleepTimer()
+        }
+        stopAfterCurrentTrack = enabled
+        PlaybackEngineState.updateStopAfterCurrentTrack(enabled)
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        stopAfterCurrentTrack = false
+        PlaybackEngineState.updateSleepTimerRemaining(null)
+        PlaybackEngineState.updateStopAfterCurrentTrack(false)
+        cancelFadeAndRestoreVolume()
+    }
+
+    private fun syncUsbDacVolumeMemory() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+        val isFixed = runCatching { am.isVolumeFixed }.getOrDefault(false)
+        if (isFixed || audioController?.isBitPerfectCurrentlyActive() == true) return
+        val route = PlaybackEngineState.outputRouteStatus.value
+        val currentUsbKey = if (route.isUsbDevice) route.activeDeviceName.takeIf { it.isNotBlank() } else null
+        val previousUsbKey = lastUsbDeviceKey
+        if (previousUsbKey != null && previousUsbKey != currentUsbKey) {
+            runCatching {
+                val vol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+                userPrefs.saveUsbDacVolume(previousUsbKey, vol)
+            }
+        }
+        if (currentUsbKey != null && currentUsbKey != previousUsbKey) {
+            val saved = userPrefs.getUsbDacVolume(currentUsbKey)
+            if (saved != null) {
+                runCatching {
+                    val maxVol = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+                    am.setStreamVolume(
+                        android.media.AudioManager.STREAM_MUSIC,
+                        saved.coerceIn(0, maxVol),
+                        0
+                    )
+                }
+            }
+        }
+        lastUsbDeviceKey = currentUsbKey
     }
 
     private fun baseVolumeScale(): Float =
@@ -526,6 +629,8 @@ class PlaybackService : MediaSessionService() {
             .build()
         player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
         player.skipSilenceEnabled = settings.skipSilence
+        runCatching { player.playbackParameters = PlaybackParameters(settings.playbackSpeed.coerceIn(0.5f, 2.0f)) }
+        PlaybackEngineState.updatePlaybackSpeed(settings.playbackSpeed)
         player.addListener(playerListener)
         player.addAnalyticsListener(seekAnalyticsListener)
         return player
