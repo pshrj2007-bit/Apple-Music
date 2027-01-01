@@ -7,6 +7,10 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -625,12 +629,12 @@ private fun GlassyMeshBackdrop(
     modifier: Modifier = Modifier
 ) {
     val phase = if (animate) {
-        val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "glassy_mesh")
+        val transition = rememberInfiniteTransition(label = "glassy_mesh")
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 6.2831855f,
-            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-                animation = tween(durationMillis = 18_000, easing = androidx.compose.animation.core.LinearEasing)
+            animationSpec = infiniteRepeatable(
+                animation = tween<Float>(durationMillis = 18_000, easing = LinearEasing)
             ),
             label = "mesh_phase"
         ).value

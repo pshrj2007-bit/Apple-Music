@@ -78,7 +78,7 @@ fun Modifier.hazeGlassCluster(
 ): Modifier {
     val settings = LocalAppSettings.current
     return if (settings.liquidGlassEnabled && !settings.reduceDynamicBlur) {
-        this.hazeGlassContainer(spacing = spacing, scrollState = scrollState)
+        this.hazeGlassContainer(mergeDistance = spacing, scrollState = scrollState)
     } else {
         this
     }
