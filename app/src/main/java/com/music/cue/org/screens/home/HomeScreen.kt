@@ -49,7 +49,7 @@ fun HomeScreen(
         factory = HomeScreenViewModelFactory(SongRepos(context), UserPrefs(context))
     ),
     onSongClick: () -> Unit = {},
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit
 ) {
     val songs by viewModel.songs.collectAsState()
     val songsTab by viewModel.songsTab.collectAsState()
@@ -126,7 +126,7 @@ fun HomeScreen(
                     )
                 }
                 selectedGroup == null -> {
-                    LibraryHeader()
+                    LibraryHeader(onOpenSettings = onOpenSettings)
                     LiquidGlassSearchPill(
                         query = searchQuery,
                         onQueryChange = { viewModel.updateSearchQuery(it) },
@@ -384,7 +384,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun LibraryHeader(onOpenSettings: () -> Unit = {}) {
+private fun LibraryHeader(onOpenSettings: () -> Unit) {
     var showMenu by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
@@ -639,5 +639,5 @@ private fun AddToPlaylistDialog(
 @Preview(showBackground = true)
 @Composable
 fun HomeScreenPreview() {
-    HomeScreen()
+    HomeScreen(onOpenSettings = {})
 }

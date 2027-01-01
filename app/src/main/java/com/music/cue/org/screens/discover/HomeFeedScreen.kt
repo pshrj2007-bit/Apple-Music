@@ -97,7 +97,7 @@ fun HomeFeedScreen(
     onSelectSortOrder: (SortOrder) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onRescanLibrary: () -> Unit,
-    onOpenSettings: () -> Unit = {},
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showFullHistory by remember { mutableStateOf(false) }

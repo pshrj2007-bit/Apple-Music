@@ -184,7 +184,8 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onSelectSortOrder = { homeScreenViewModel.setSortOrder(it) },
                                     onSelectThemeMode = { homeScreenViewModel.setThemeMode(it) },
-                                    onRescanLibrary = { homeScreenViewModel.refreshSongs() }
+                                    onRescanLibrary = { homeScreenViewModel.refreshSongs() },
+                                    onOpenSettings = { showSettings = true }
                                 )
 
                                 MainTab.New -> NewScreen(
@@ -222,7 +223,8 @@ class MainActivity : ComponentActivity() {
 
                                 MainTab.Library -> HomeScreen(
                                     viewModel = homeScreenViewModel,
-                                    onSongClick = {}
+                                    onSongClick = {},
+                                    onOpenSettings = { showSettings = true }
                                 )
 
                                 MainTab.Search -> SearchScreen(
@@ -318,15 +320,21 @@ class MainActivity : ComponentActivity() {
                         }
 
                         if (showSettings) {
-                            SettingsScreen(
-                                settings = appSettings,
-                                themeMode = themeMode,
-                                bitPerfectStatus = bitPerfectStatus,
-                                outputRouteStatus = outputRouteStatus,
-                                onUpdateSettings = { homeScreenViewModel.updateAppSettings(it) },
-                                onSelectThemeMode = { homeScreenViewModel.setThemeMode(it) },
-                                onClose = { showSettings = false }
-                            )
+                            Surface(
+                                modifier = Modifier.fillMaxSize(),
+                                color = MaterialTheme.colorScheme.background,
+                                contentColor = MaterialTheme.colorScheme.onBackground
+                            ) {
+                                SettingsScreen(
+                                    settings = appSettings,
+                                    themeMode = themeMode,
+                                    bitPerfectStatus = bitPerfectStatus,
+                                    outputRouteStatus = outputRouteStatus,
+                                    onUpdateSettings = { homeScreenViewModel.updateAppSettings(it) },
+                                    onSelectThemeMode = { homeScreenViewModel.setThemeMode(it) },
+                                    onClose = { showSettings = false }
+                                )
+                            }
                         }
                         }
                         }
