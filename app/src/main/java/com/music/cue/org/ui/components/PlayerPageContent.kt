@@ -1,11 +1,19 @@
 package com.music.cue.org.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -19,6 +27,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -101,96 +110,177 @@ fun MiniPlayerContent(
     isPlaying: Boolean,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPrevious: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val appSettings = LocalAppSettings.current
+    val haptics = com.music.cue.org.utils.rememberHapticsManager()
     val thumbPx = with(density) { 34.dp.roundToPx() }
+    val swipeThresholdPx = with(density) { 54.dp.toPx() }
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    var lastSwipeDirection by remember { mutableStateOf(1) }
+    val animatedDragX by animateFloatAsState(
+        targetValue = dragOffsetX,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+        label = "mini_player_drag_x"
+    )
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(DockLayoutDefaults.MiniPlayerHeight)
+            .clipToBounds()
+            .pointerInput(song.id) {
+                var totalDrag = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { totalDrag = 0f },
+                    onDragCancel = {
+                        totalDrag = 0f
+                        dragOffsetX = 0f
+                    },
+                    onDragEnd = {
+                        when {
+                            totalDrag <= -swipeThresholdPx -> {
+                                lastSwipeDirection = 1
+                                haptics.tap()
+                                onNext()
+                            }
+                            totalDrag >= swipeThresholdPx -> {
+                                lastSwipeDirection = -1
+                                haptics.tap()
+                                onPrevious()
+                            }
+                        }
+                        totalDrag = 0f
+                        dragOffsetX = 0f
+                    },
+                    onHorizontalDrag = { _, dragAmount ->
+                        totalDrag += dragAmount
+                        dragOffsetX = (totalDrag * 0.42f).coerceIn(-68f, 68f)
+                    }
+                )
+            }
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color.White.copy(alpha = 0.10f)),
-            contentAlignment = Alignment.Center
-        ) {
-            if (song.albumArtUri != null) {
-                AsyncImage(
-                    model = remember(song.albumArtUri, thumbPx) {
-                        ImageRequest.Builder(context)
-                            .data(song.albumArtUri)
-                            .crossfade(true)
-                            .size(thumbPx, thumbPx)
-                            .build()
-                    },
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.MusicNote,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.8f),
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(
+        AnimatedContent(
+            targetState = song,
+            transitionSpec = {
+                if (appSettings.reduceAnimation) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    val dir = if (lastSwipeDirection >= 0) 1 else -1
+                    (slideInHorizontally(
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+                        initialOffsetX = { fullWidth -> dir * (fullWidth / 3) }
+                    ) + fadeIn(tween(170))) togetherWith (slideOutHorizontally(
+                        animationSpec = tween(150),
+                        targetOffsetX = { fullWidth -> -dir * (fullWidth / 3) }
+                    ) + fadeOut(tween(130)))
+                }
+            },
             modifier = Modifier
                 .weight(1f)
-                .clipToBounds()
-        ) {
-            Text(
-                text = song.title,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.5.sp,
-                    lineHeight = 15.sp
-                ),
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = song.artist,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 11.sp,
-                    lineHeight = 13.sp
-                ),
-                color = Color.White.copy(alpha = 0.72f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+                .graphicsLayer { translationX = animatedDragX },
+            label = "mini_player_track_transition"
+        ) { targetSong ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.10f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (targetSong.albumArtUri != null) {
+                        AsyncImage(
+                            model = remember(targetSong.albumArtUri, thumbPx) {
+                                ImageRequest.Builder(context)
+                                    .data(targetSong.albumArtUri)
+                                    .crossfade(true)
+                                    .size(thumbPx, thumbPx)
+                                    .build()
+                            },
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.MusicNote,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.8f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clipToBounds()
+                ) {
+                    Text(
+                        text = targetSong.title,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.5.sp,
+                            lineHeight = 15.sp
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = targetSong.artist,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp
+                        ),
+                        color = Color.White.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
         IconButton(
-            onClick = onTogglePlay,
-            modifier = Modifier.size(34.dp)
+            onClick = {
+                haptics.tap()
+                onTogglePlay()
+            },
+            modifier = Modifier
+                .size(34.dp)
+                .aspectRatio(1f)
         ) {
             Icon(
                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                 contentDescription = if (isPlaying) "Pause" else "Play",
                 tint = Color.White,
-                modifier = Modifier.size(23.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
         IconButton(
-            onClick = onNext,
-            modifier = Modifier.size(34.dp)
+            onClick = {
+                lastSwipeDirection = 1
+                haptics.tap()
+                onNext()
+            },
+            modifier = Modifier
+                .size(34.dp)
+                .aspectRatio(1f)
         ) {
             Icon(
                 imageVector = Icons.Default.SkipNext,
                 contentDescription = "Next",
                 tint = Color.White,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(21.dp)
             )
         }
     }

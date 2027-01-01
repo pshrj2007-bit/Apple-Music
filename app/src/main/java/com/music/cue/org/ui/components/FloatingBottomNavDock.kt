@@ -2,6 +2,7 @@ package com.music.cue.org.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,9 +25,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,21 +52,24 @@ import androidx.compose.ui.unit.sp
 import com.music.cue.org.screens.home.MainTab
 import com.music.cue.org.ui.theme.AppleBlueDock
 import com.music.cue.org.utils.LocalAppSettings
+import com.music.cue.org.utils.rememberHapticsManager
 import kotlin.math.abs
 
 /**
- * Shared vertical layout constants so the floating 5-tab dock, mini-player pill,
- * selection FAB, and scrollable list bottom padding stay aligned with a single
- * navigationBarsPadding() inset.
+ * Shared vertical layout constants so the floating 4-tab dock, mini-player pill,
+ * morphing scroll buttons, selection FAB, and scrollable list bottom padding stay
+ * aligned with a single navigationBarsPadding() inset.
  */
 object DockLayoutDefaults {
-    val DockHeight: Dp = 64.dp
+    val DockHeight: Dp = 62.dp
     val DockBottomMargin: Dp = 10.dp
     val DockHorizontalMargin: Dp = 16.dp
     val MiniPlayerHeight: Dp = 50.dp
     val MiniPlayerHorizontalMargin: Dp = 28.dp
     val MiniPlayerGapAboveDock: Dp = 8.dp
     val MiniPlayerBottomOffset: Dp = DockHeight + DockBottomMargin + MiniPlayerGapAboveDock
+    val MorphedButtonSize: Dp = 50.dp
+    val MorphedHorizontalSideInset: Dp = 74.dp
 
     fun listBottomPadding(hasMiniPlayer: Boolean, isSelectionMode: Boolean = false): Dp {
         val base = if (hasMiniPlayer) {
@@ -84,9 +89,8 @@ private data class DockItem(
 
 private val DockItems = listOf(
     DockItem(MainTab.Home, "Home", Icons.Default.Home),
-    DockItem(MainTab.New, "New", Icons.Default.GridView),
-    DockItem(MainTab.Playlists, "Playlists", Icons.AutoMirrored.Filled.QueueMusic),
     DockItem(MainTab.Library, "Library", Icons.Rounded.MusicNote),
+    DockItem(MainTab.Playlists, "Playlists", Icons.AutoMirrored.Filled.QueueMusic),
     DockItem(MainTab.Search, "Search", Icons.Default.Search)
 )
 
@@ -94,21 +98,33 @@ private val DockItems = listOf(
 fun FloatingBottomNavDock(
     selectedTab: MainTab,
     onTabSelected: (MainTab) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isMorphed: Boolean = false,
+    onOpenLibraryOrMenu: () -> Unit = { onTabSelected(MainTab.Library) },
+    onOpenSearch: () -> Unit = { onTabSelected(MainTab.Search) }
 ) {
     val appSettings = LocalAppSettings.current
+    val haptics = rememberHapticsManager()
     val selectedIndex = DockItems.indexOfFirst { it.tab == selectedTab }.coerceAtLeast(0)
+
+    val springSpecFloat = remember(appSettings.reduceAnimation) {
+        if (appSettings.reduceAnimation) snap<Float>()
+        else spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow)
+    }
     val animatedIndex = animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
-        animationSpec = if (appSettings.reduceAnimation) {
-            snap()
-        } else {
-            spring(
-                dampingRatio = 0.72f,
-                stiffness = Spring.StiffnessMediumLow
-            )
-        },
+        animationSpec = springSpecFloat,
         label = "dock_sliding_pill_index"
+    )
+    val morphFraction by animateFloatAsState(
+        targetValue = if (isMorphed) 1f else 0f,
+        animationSpec = springSpecFloat,
+        label = "dock_morph_fraction"
+    )
+    val morphBottomMargin by animateDpAsState(
+        targetValue = if (isMorphed) 14.dp else DockLayoutDefaults.DockBottomMargin,
+        animationSpec = if (appSettings.reduceAnimation) snap() else spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
+        label = "dock_bottom_margin"
     )
 
     Box(
@@ -116,12 +132,20 @@ fun FloatingBottomNavDock(
             .fillMaxWidth()
             .hazeGlassCluster(spacing = 8.dp)
             .padding(horizontal = DockLayoutDefaults.DockHorizontalMargin)
-            .padding(bottom = DockLayoutDefaults.DockBottomMargin)
+            .padding(bottom = morphBottomMargin),
+        contentAlignment = Alignment.BottomCenter
     ) {
+        // Full floating 4-tab dock
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(DockLayoutDefaults.DockHeight)
+                .graphicsLayer {
+                    alpha = (1f - morphFraction * 1.45f).coerceIn(0f, 1f)
+                    scaleX = 1f - morphFraction * 0.14f
+                    scaleY = 1f - morphFraction * 0.16f
+                    translationY = morphFraction * 26f
+                }
                 .shadow(
                     elevation = 14.dp,
                     shape = CircleShape,
@@ -131,14 +155,11 @@ fun FloatingBottomNavDock(
                 )
                 .clip(CircleShape)
         ) {
-            // Live blurred (and API 33+ capsule-refracted) backdrop slice
             LiquidGlassBackdropLayer(
                 modifier = Modifier.matchParentSize(),
                 shape = CircleShape,
                 blurRadius = 20.dp
             )
-
-            // Frosted translucent tint + top-to-bottom specular rim border
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -153,7 +174,7 @@ fun FloatingBottomNavDock(
                     )
             )
 
-            // Sliding liquid active-tab pill (Draw/Layout phase only via graphicsLayer)
+            // Sliding inner capsule around the active tab
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
@@ -169,8 +190,7 @@ fun FloatingBottomNavDock(
                             val current = animatedIndex.value
                             val distance = abs(current - selectedIndex.toFloat()).coerceIn(0f, 1f)
                             translationX = current * tabWidthPx
-                            // Subtle horizontal liquid stretch while sliding between tabs
-                            scaleX = 1f + (distance * 0.14f)
+                            scaleX = 1f + (distance * 0.12f)
                             scaleY = 1f - (distance * 0.04f)
                         }
                         .clip(CircleShape)
@@ -178,7 +198,6 @@ fun FloatingBottomNavDock(
                 )
             }
 
-            // Foreground tab items (never blurred)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -187,7 +206,6 @@ fun FloatingBottomNavDock(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                val haptics = com.music.cue.org.utils.rememberHapticsManager()
                 DockItems.forEach { item ->
                     val isSelected = selectedTab == item.tab
                     val tint by animateColorAsState(
@@ -202,7 +220,8 @@ fun FloatingBottomNavDock(
                             .clip(CircleShape)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
-                                indication = null
+                                indication = null,
+                                enabled = morphFraction < 0.6f
                             ) {
                                 haptics.tap()
                                 onTabSelected(item.tab)
@@ -211,12 +230,19 @@ fun FloatingBottomNavDock(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = item.label,
-                            tint = tint,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .aspectRatio(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = item.label,
+                                tint = tint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                         Text(
                             text = item.label,
                             color = tint,
@@ -230,6 +256,67 @@ fun FloatingBottomNavDock(
                 }
             }
         }
+
+        // Morphed flanking circular buttons (Library/Menu left, Search right)
+        if (morphFraction > 0.04f) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = ((morphFraction - 0.12f) / 0.88f).coerceIn(0f, 1f)
+                        val s = 0.82f + (0.18f * morphFraction)
+                        scaleX = s
+                        scaleY = s
+                    },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MorphedDockCircleButton(
+                    icon = Icons.Rounded.LibraryMusic,
+                    contentDescription = "Library",
+                    onClick = {
+                        haptics.tap()
+                        onOpenLibraryOrMenu()
+                    }
+                )
+                MorphedDockCircleButton(
+                    icon = Icons.Default.Search,
+                    contentDescription = "Search",
+                    onClick = {
+                        haptics.tap()
+                        onOpenSearch()
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MorphedDockCircleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    LiquidGlassSurface(
+        modifier = Modifier
+            .size(DockLayoutDefaults.MorphedButtonSize)
+            .aspectRatio(1f)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        shape = CircleShape,
+        emphasized = true,
+        shadowElevation = 10.dp,
+        useBackdropBlur = true,
+        blurRadius = 18.dp,
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(22.dp)
+        )
     }
 }
 
