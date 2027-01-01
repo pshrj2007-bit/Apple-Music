@@ -25,15 +25,21 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -107,7 +113,10 @@ fun HomeScreen(
         factory = HomeScreenViewModelFactory(SongRepos(context), UserPrefs(context))
     ),
     onSongClick: () -> Unit = {},
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenReplay: () -> Unit = {},
+    replaySnapshot: com.music.cue.org.utils.ReplaySnapshot? = null,
+    isRefreshing: Boolean = false
 ) {
     val songs by viewModel.songs.collectAsState()
     val songsTab by viewModel.songsTab.collectAsState()
@@ -423,7 +432,39 @@ fun HomeScreen(
                 }
 
                 selectedGroup == null -> {
-                    LibraryHeader(onOpenSettings = onOpenSettings)
+                    val favCount = viewModel.favoriteIds.collectAsState().value.size
+                    LibraryHeader(
+                        onOpenSettings = onOpenSettings,
+                        onOpenHistory = onOpenReplay
+                    )
+                    if (isRefreshing && songsTab.isEmpty()) {
+                        com.music.cue.org.ui.components.SkeletonGridPlaceholder(rows = 2)
+                    } else if (replaySnapshot != null) {
+                        LibraryStatsCarousel(
+                            snapshot = replaySnapshot,
+                            onClick = {
+                                haptics.tap()
+                                onOpenReplay()
+                            }
+                        )
+                    }
+                    LibraryShortcutRows(
+                        favoritesCount = favCount,
+                        localMusicCount = songsTab.size,
+                        onOpenFavorites = {
+                            haptics.tap()
+                            val favSongs = viewModel.allSongs.value.filter { it.id in viewModel.favoriteIds.value }
+                            if (favSongs.isNotEmpty()) {
+                                viewModel.onSongSelected(favSongs.first(), favSongs, "Favorites")
+                            }
+                        },
+                        onOpenLocalMusic = {
+                            haptics.tap()
+                            coroutineScope.launch {
+                                pagerState.animateScrollToPage(tabs.indexOf(HomeTab.Folders))
+                            }
+                        }
+                    )
                     // Playlists / Albums / Artists quick filter chips + Show more directly under Library title
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
@@ -1109,44 +1150,258 @@ private fun GroupGridCard(
 }
 
 @Composable
-private fun LibraryHeader(onOpenSettings: () -> Unit) {
-    var showMenu by remember { mutableStateOf(false) }
-    Row(
+private fun LibraryHeader(
+    onOpenSettings: () -> Unit,
+    onOpenHistory: () -> Unit = {}
+) {
+    val haptics = rememberHapticsManager()
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp)
     ) {
-        Text(
-            text = "Library",
-            fontSize = 33.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.5).sp,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.weight(1f)
-        )
-        Box {
-            IconButton(onClick = { showMenu = true }) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = {
+                    haptics.tap()
+                    onOpenHistory()
+                },
+                modifier = Modifier
+                    .size(40.dp)
+                    .aspectRatio(1f)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.09f))
+            ) {
                 Icon(
-                    imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Library menu",
-                    tint = MaterialTheme.colorScheme.onBackground
+                    imageVector = Icons.Default.History,
+                    contentDescription = "Listening history & Replay",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            DropdownMenu(
-                expanded = showMenu,
-                onDismissRequest = { showMenu = false }
+            Spacer(modifier = Modifier.width(10.dp))
+            IconButton(
+                onClick = {
+                    haptics.tap()
+                    onOpenSettings()
+                },
+                modifier = Modifier
+                    .size(40.dp)
+                    .aspectRatio(1f)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.09f))
             ) {
-                DropdownMenuItem(
-                    text = { Text("Settings") },
-                    leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                    onClick = {
-                        showMenu = false
-                        onOpenSettings()
-                    }
+                Icon(
+                    imageVector = Icons.Outlined.PersonOutline,
+                    contentDescription = "Settings & profile",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = "Library",
+            fontSize = 36.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.8).sp,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+    }
+}
+
+@Composable
+private fun LibraryStatsCarousel(
+    snapshot: com.music.cue.org.utils.ReplaySnapshot,
+    onClick: () -> Unit
+) {
+    val cards = remember(snapshot) {
+        listOf(
+            Triple(
+                "YOUR LISTENING EXPERIENCE",
+                "${snapshot.totalMinutes} MINUTES\nLISTENED",
+                Pair("${snapshot.totalPlays} plays · ${snapshot.timeframe.subtitleLabel}", snapshot.memberSinceLabel)
+            ),
+            Triple(
+                "TOP DISCOVERY",
+                "${snapshot.uniqueSongsCount} SONGS\nEXPLORED",
+                Pair("${snapshot.uniqueArtistsCount} artists · ${snapshot.uniqueAlbumsCount} albums", snapshot.peakHourLabel)
+            )
+        )
+    }
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        itemsIndexed(
+            items = cards,
+            key = { idx, _ -> "stats_card_$idx" }
+        ) { idx, card ->
+            val gradient = if (idx == 0) {
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF4A4220), Color(0xFF2B2816), Color(0xFF1A1914))
+                )
+            } else {
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF1E3A32), Color(0xFF142724), Color(0xFF10181A))
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(292.dp)
+                    .height(142.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(gradient)
+                    .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
+                    .clickable(onClick = onClick)
+                    .padding(16.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = card.first,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.0.sp,
+                            color = Color.White.copy(alpha = 0.72f)
+                        )
+                        Icon(
+                            imageVector = Icons.Default.GraphicEq,
+                            contentDescription = null,
+                            tint = Color(0xFFE7C86E).copy(alpha = 0.85f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Text(
+                        text = card.second,
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        lineHeight = 25.sp,
+                        letterSpacing = (-0.4).sp,
+                        color = Color.White
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = card.third.first,
+                            fontSize = 11.5.sp,
+                            color = Color.White.copy(alpha = 0.74f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = card.third.second,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.6.sp,
+                            color = Color.White.copy(alpha = 0.56f),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryShortcutRows(
+    favoritesCount: Int,
+    localMusicCount: Int,
+    onOpenFavorites: () -> Unit,
+    onOpenLocalMusic: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp)
+    ) {
+        LibraryShortcutRow(
+            icon = Icons.Default.Favorite,
+            iconTint = Color(0xFFFF4D6D),
+            title = "Favorites",
+            subtitle = "$favoritesCount songs",
+            onClick = onOpenFavorites
+        )
+        HorizontalDivider(
+            color = Color.White.copy(alpha = 0.08f),
+            modifier = Modifier.padding(start = 44.dp)
+        )
+        LibraryShortcutRow(
+            icon = Icons.Default.Folder,
+            iconTint = AppleBlueDock,
+            title = "Local music",
+            subtitle = "$localMusicCount tracks",
+            onClick = onOpenLocalMusic
+        )
+    }
+}
+
+@Composable
+private fun LibraryShortcutRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(9.dp))
+                .background(iconTint.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Icon(
+            imageVector = Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 

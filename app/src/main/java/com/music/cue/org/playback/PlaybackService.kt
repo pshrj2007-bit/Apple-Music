@@ -479,6 +479,13 @@ class PlaybackService : MediaSessionService() {
         PlaybackEngineState.updateTelemetry(controller.snapshotTelemetry(buffered))
     }
 
+    /** Toggles ExoPlayer scrubbing mode cleanly during scrubber drags without calling prepare(). */
+    fun setScrubbingModeEnabled(enabled: Boolean) {
+        runCatching {
+            currentPlayer?.setScrubbingModeEnabled(enabled)
+        }
+    }
+
     /**
      * Handles pause with optional snappy volume fade-out (~1-2s).
      * Never forces a long freeze; restores ReplayGain base volume immediately on resume.
@@ -583,8 +590,8 @@ class PlaybackService : MediaSessionService() {
     private fun buildPlayer(settings: AppSettings): ExoPlayer {
         val enableFloat = settings.outputPrecision == OutputPrecision.FLOAT_32
         val bufferSizeProvider = DefaultAudioTrackBufferSizeProvider.Builder()
-            .setMinPcmBufferDurationUs(500_000)
-            .setMaxPcmBufferDurationUs(1_000_000)
+            .setMinPcmBufferDurationUs(250_000)
+            .setMaxPcmBufferDurationUs(750_000)
             .build()
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(

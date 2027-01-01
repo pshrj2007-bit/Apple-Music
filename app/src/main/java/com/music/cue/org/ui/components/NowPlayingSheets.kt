@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -624,14 +625,14 @@ fun QueueBottomSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (multiSelectMode) "${selectedIndices.size} selected" else "Playing Next",
+                            text = if (multiSelectMode) "${selectedIndices.size} selected" else "Continue Playing",
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
                         if (!multiSelectMode) {
                             Text(
-                                text = "Playing From $sourceLabel",
+                                text = "From $sourceLabel",
                                 fontSize = 12.sp,
                                 color = Color.White.copy(alpha = 0.65f),
                                 maxLines = 1,
@@ -650,7 +651,8 @@ fun QueueBottomSheet(
                                 }
                                 selectedIndices = emptySet()
                                 multiSelectMode = false
-                            }
+                            },
+                            modifier = Modifier.size(36.dp).aspectRatio(1f)
                         ) {
                             Icon(Icons.Default.Delete, contentDescription = "Remove selected", tint = Color(0xFFFF6961))
                         }
@@ -659,11 +661,28 @@ fun QueueBottomSheet(
                                 haptics.tap()
                                 selectedIndices = emptySet()
                                 multiSelectMode = false
-                            }
+                            },
+                            modifier = Modifier.size(36.dp).aspectRatio(1f)
                         ) {
                             Icon(Icons.Default.Close, contentDescription = "Exit multi-select", tint = Color.White)
                         }
                     } else {
+                        if (onRemoveAt != null && queue.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .clickable {
+                                        haptics.tap()
+                                        multiSelectMode = true
+                                    }
+                                    .padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Select", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                         if (onClearQueue != null && queue.size > 1) {
                             TextButton(
                                 onClick = {
@@ -674,50 +693,78 @@ fun QueueBottomSheet(
                                 Text("Clear", color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp)
                             }
                         }
-                        if (onRemoveAt != null && queue.isNotEmpty()) {
-                            IconButton(
-                                onClick = {
-                                    haptics.tap()
-                                    multiSelectMode = true
-                                },
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(Icons.Default.CheckBoxOutlineBlank, contentDescription = "Select multiple", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        val shuffleBg = if (shuffleEnabled) AppleBlueDock else Color.White.copy(alpha = 0.12f)
+                    }
+                }
+
+                // 4-button playback-mode pill bar: Shuffle, Repeat, Infinite/Autoplay, Mix/Crossfade
+                if (!multiSelectMode) {
+                    val repeatActive = repeatMode != Player.REPEAT_MODE_OFF
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Box(
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(shuffleBg)
+                                .weight(1f)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (shuffleEnabled) AppleBlueDock else Color.White.copy(alpha = 0.12f))
                                 .clickable {
                                     haptics.tap()
                                     onToggleShuffle()
-                                }
-                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Shuffle, contentDescription = "Shuffle", tint = Color.White, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Default.Shuffle, contentDescription = "Shuffle", tint = Color.White, modifier = Modifier.size(18.dp))
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        val repeatActive = repeatMode != Player.REPEAT_MODE_OFF
-                        val repeatBg = if (repeatActive) AppleBlueDock else Color.White.copy(alpha = 0.12f)
                         Box(
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(repeatBg)
+                                .weight(1f)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (repeatActive) AppleBlueDock else Color.White.copy(alpha = 0.12f))
                                 .clickable {
                                     haptics.tap()
                                     onCycleRepeat()
-                                }
-                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                                 contentDescription = "Repeat",
                                 tint = Color.White,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(18.dp)
                             )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .clickable {
+                                    haptics.tap()
+                                    onCycleRepeat()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("∞", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .clickable {
+                                    haptics.tap()
+                                    onToggleShuffle()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Mix", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

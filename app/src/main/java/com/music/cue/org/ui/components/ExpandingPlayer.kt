@@ -131,7 +131,8 @@ fun ExpandingPlayer(
     onStartSleepTimerMinutes: (Int) -> Unit = {},
     onToggleStopAfterCurrentTrack: (Boolean) -> Unit = {},
     onCancelSleepTimer: () -> Unit = {},
-    onSelectPlaybackSpeed: (Float) -> Unit = {}
+    onSelectPlaybackSpeed: (Float) -> Unit = {},
+    isDockMorphed: Boolean = false
 ) {
     if (song == null) return
 
@@ -144,13 +145,27 @@ fun ExpandingPlayer(
     val playerBackdrop = rememberLiquidGlassBackdrop()
 
     val collapsedHeightPx = with(density) { DockLayoutDefaults.MiniPlayerHeight.toPx() }
-    val bottomMarginPx = with(density) { DockLayoutDefaults.MiniPlayerBottomOffset.toPx() }
+    val morphFrac by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isDockMorphed) 1f else 0f,
+        animationSpec = if (appSettings.reduceAnimation) {
+            androidx.compose.animation.core.snap()
+        } else {
+            androidx.compose.animation.core.spring(
+                dampingRatio = 0.80f,
+                stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+            )
+        },
+        label = "mini_player_morph_frac"
+    )
+    val bottomMarginPx = with(density) {
+        lerp(DockLayoutDefaults.MiniPlayerBottomOffset.value, 14f, morphFrac).dp.toPx()
+    }
     val navInsetBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
     val bgArtSizePx = with(density) { 128.dp.roundToPx() }
 
     var containerHeightPx by remember { mutableFloatStateOf(0f) }
 
-    val swipeLimit = remember(containerHeightPx, navInsetBottomPx) {
+    val swipeLimit = remember(containerHeightPx, navInsetBottomPx, bottomMarginPx) {
         (containerHeightPx - collapsedHeightPx - bottomMarginPx - navInsetBottomPx).coerceAtLeast(0f)
     }
 
@@ -203,20 +218,34 @@ fun ExpandingPlayer(
         isExpanded = false
         isLyricsMode = false
         coroutineScope.launch {
-            offset.animateTo(
-                swipeLimit,
-                tween(durationMillis = 270, easing = FastOutSlowInEasing)
-            )
+            if (appSettings.reduceAnimation) {
+                offset.snapTo(swipeLimit)
+            } else {
+                offset.animateTo(
+                    swipeLimit,
+                    androidx.compose.animation.core.spring(
+                        dampingRatio = 0.86f,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+                    )
+                )
+            }
         }
     }
 
     val expandPlayer: () -> Unit = {
         isExpanded = true
         coroutineScope.launch {
-            offset.animateTo(
-                0f,
-                tween(durationMillis = 310, easing = FastOutSlowInEasing)
-            )
+            if (appSettings.reduceAnimation) {
+                offset.snapTo(0f)
+            } else {
+                offset.animateTo(
+                    0f,
+                    androidx.compose.animation.core.spring(
+                        dampingRatio = 0.84f,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+                    )
+                )
+            }
         }
     }
 
@@ -256,7 +285,12 @@ fun ExpandingPlayer(
                     }
                     .layout { measurable, constraints ->
                         val f = fractionState.value
-                        val sideMargin = lerp(16f, 0f, f).dp.roundToPx()
+                        val collapsedSideDp = lerp(
+                            DockLayoutDefaults.DockHorizontalMargin.value,
+                            DockLayoutDefaults.MorphedHorizontalSideInset.value,
+                            morphFrac
+                        )
+                        val sideMargin = lerp(collapsedSideDp, 0f, f).dp.roundToPx()
                         val w = (constraints.maxWidth - 2 * sideMargin).coerceAtLeast(0)
                         val h = lerp(collapsedHeightPx, containerHeightPx, f).roundToInt()
                         val placeable = measurable.measure(
@@ -479,6 +513,10 @@ fun ExpandingPlayer(
                                 onNext = {
                                     haptics.tap()
                                     onNext()
+                                },
+                                onPrevious = {
+                                    haptics.tap()
+                                    onPrevious()
                                 }
                             )
                         }
@@ -513,6 +551,11 @@ fun ExpandingPlayer(
                                 lyricOffsetMs = lyricOffsetMs,
                                 onAdjustLyricOffset = onAdjustLyricOffset,
                                 onResetLyricOffset = onResetLyricOffset,
+                                outputDeviceName = if (outputRouteStatus.isUsbDevice && outputRouteStatus.activeDeviceName.isNotBlank()) {
+                                    outputRouteStatus.activeDeviceName
+                                } else {
+                                    "This phone"
+                                },
                                 modifier = Modifier
                                     .navigationBarsPadding()
                                     .graphicsLayer {

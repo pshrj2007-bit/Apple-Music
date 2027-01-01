@@ -151,11 +151,39 @@ class MainActivity : ComponentActivity() {
                         val stopAfterCurrentTrack by PlaybackEngineState.stopAfterCurrentTrack.collectAsState()
                         val playbackSpeed by PlaybackEngineState.playbackSpeed.collectAsState()
                         var showSettings by remember { mutableStateOf(false) }
+                        var showReplay by remember { mutableStateOf(false) }
 
                         val homeListState = remember { androidx.compose.foundation.lazy.LazyListState() }
                         val newListState = remember { androidx.compose.foundation.lazy.LazyListState() }
                         val playlistsHubListState = remember { androidx.compose.foundation.lazy.LazyListState() }
                         val searchListState = remember { androidx.compose.foundation.lazy.LazyListState() }
+
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        val historyStore = remember(context) { com.music.cue.org.utils.ListeningHistoryStore(context) }
+                        var replaySnapshot by remember {
+                            mutableStateOf(historyStore.getSnapshot(com.music.cue.org.utils.ReplayTimeframe.LIFETIME))
+                        }
+
+                        LaunchedEffect(selectedSong?.id, isPlayingIntended, currentPosition, duration) {
+                            historyStore.recordPlaybackProgress(
+                                song = selectedSong,
+                                durationMs = duration,
+                                isPlaying = isPlayingIntended
+                            )
+                            replaySnapshot = historyStore.getSnapshot(com.music.cue.org.utils.ReplayTimeframe.LIFETIME)
+                        }
+
+                        val isDockMorphed by remember(selectedMainTab) {
+                            androidx.compose.runtime.derivedStateOf {
+                                when (selectedMainTab) {
+                                    MainTab.Home -> homeListState.firstVisibleItemIndex > 0 || homeListState.firstVisibleItemScrollOffset > 140
+                                    MainTab.New -> newListState.firstVisibleItemIndex > 0 || newListState.firstVisibleItemScrollOffset > 140
+                                    MainTab.Playlists -> playlistsHubListState.firstVisibleItemIndex > 0 || playlistsHubListState.firstVisibleItemScrollOffset > 140
+                                    MainTab.Search -> searchListState.firstVisibleItemIndex > 0 || searchListState.firstVisibleItemScrollOffset > 140
+                                    MainTab.Library -> false
+                                }
+                            }
+                        }
 
                         LaunchedEffect(homeScreenViewModel) {
                             homeScreenViewModel.scrollToTopEvents.collect { tab ->
@@ -296,7 +324,10 @@ class MainActivity : ComponentActivity() {
                                 MainTab.Library -> HomeScreen(
                                     viewModel = homeScreenViewModel,
                                     onSongClick = {},
-                                    onOpenSettings = { showSettings = true }
+                                    onOpenSettings = { showSettings = true },
+                                    onOpenReplay = { showReplay = true },
+                                    replaySnapshot = replaySnapshot,
+                                    isRefreshing = isRefreshing
                                 )
 
                                 MainTab.Search -> SearchScreen(
@@ -334,10 +365,13 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        // Floating 5-tab capsule Liquid Glass bottom navigation dock
+                        // Floating 4-tab capsule Liquid Glass bottom navigation dock with scroll morph
                         FloatingBottomNavDock(
                             selectedTab = selectedMainTab,
                             onTabSelected = { homeScreenViewModel.onMainTabSelected(it) },
+                            isMorphed = isDockMorphed && hasMiniPlayer,
+                            onOpenLibraryOrMenu = { homeScreenViewModel.onMainTabSelected(MainTab.Library) },
+                            onOpenSearch = { homeScreenViewModel.onMainTabSelected(MainTab.Search) },
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .navigationBarsPadding()
@@ -364,6 +398,7 @@ class MainActivity : ComponentActivity() {
                                 lyrics = currentLyrics,
                                 playlists = playlistsTab.map { it.name },
                                 expandFractionState = expandFractionState,
+                                isDockMorphed = isDockMorphed,
                                 onTogglePlay = { homeScreenViewModel.togglePlayPause() },
                                 onNext = { homeScreenViewModel.next() },
                                 onPrevious = { homeScreenViewModel.previous() },
@@ -436,6 +471,22 @@ class MainActivity : ComponentActivity() {
                                     onClose = { showSettings = false }
                                 )
                             }
+                        }
+
+                        if (showReplay) {
+                            com.music.cue.org.screens.replay.ReplayScreen(
+                                historyStore = historyStore,
+                                allSongs = allSongs,
+                                onPlayReplay = { replaySongs, source ->
+                                    homeScreenViewModel.onSongSelected(replaySongs.first(), replaySongs, source)
+                                    showReplay = false
+                                },
+                                onOpenSettings = {
+                                    showReplay = false
+                                    showSettings = true
+                                },
+                                onClose = { showReplay = false }
+                            )
                         }
                         }
                         }
