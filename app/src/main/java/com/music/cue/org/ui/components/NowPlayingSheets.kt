@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -156,6 +158,8 @@ fun QueueBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val thumbPx = with(density) { 42.dp.roundToPx() }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -185,7 +189,7 @@ fun QueueBottomSheet(
                 val shuffleBg = if (shuffleEnabled) AppleBlueDock else Color.White.copy(alpha = 0.12f)
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(CircleShape)
                         .background(shuffleBg)
                         .clickable(onClick = onToggleShuffle)
                         .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -202,7 +206,7 @@ fun QueueBottomSheet(
                 val repeatBg = if (repeatActive) AppleBlueDock else Color.White.copy(alpha = 0.12f)
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(CircleShape)
                         .background(repeatBg)
                         .clickable(onClick = onCycleRepeat)
                         .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -236,7 +240,11 @@ fun QueueBottomSheet(
                 }
             } else {
                 LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                    itemsIndexed(queue, key = { idx, s -> "q_${s.id}_$idx" }) { _, item ->
+                    itemsIndexed(
+                        items = queue,
+                        key = { idx, s -> "q_${s.id}_$idx" },
+                        contentType = { _, _ -> "queue_song" }
+                    ) { _, item ->
                         val isCurrent = item.id == currentSongId
                         Row(
                             modifier = Modifier
@@ -259,11 +267,14 @@ fun QueueBottomSheet(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (item.albumArtUri != null) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
+                                    val queueArtRequest = remember(item.albumArtUri, thumbPx) {
+                                        ImageRequest.Builder(context)
                                             .data(item.albumArtUri)
-                                            .size(96, 96)
-                                            .build(),
+                                            .size(thumbPx, thumbPx)
+                                            .build()
+                                    }
+                                    AsyncImage(
+                                        model = queueArtRequest,
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.matchParentSize()
@@ -524,7 +535,11 @@ fun LyricsBottomSheet(
                     state = listState,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    itemsIndexed(lyrics) { idx, line ->
+                    itemsIndexed(
+                        items = lyrics,
+                        key = { idx, line -> "sheet_lyr_${idx}_${line.timestampMs}" },
+                        contentType = { _, _ -> "lyric_line" }
+                    ) { idx, line ->
                         val isActive = idx == activeIndex
                         Text(
                             text = line.text,

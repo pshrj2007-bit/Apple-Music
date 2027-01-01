@@ -6,6 +6,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -14,12 +15,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -37,89 +41,110 @@ fun SongListItem(
     musicIconPainter: Painter,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
+    showDivider: Boolean = true,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                else Color.Transparent
-            )
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (isSelectionMode) {
-            Checkbox(
-                checked = isSelected,
-                onCheckedChange = { onClick() },
-                modifier = Modifier.size(28.dp)
-            )
-        } else {
-            Text(
-                text = (index + 1).toString(),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(28.dp),
-                textAlign = TextAlign.End
-            )
-        }
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val thumbPx = with(density) { 48.dp.roundToPx() }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val dividerColor = if (isDark) {
+        Color.White.copy(alpha = 0.12f)
+    } else {
+        Color.Black.copy(alpha = 0.10f)
+    }
 
-        Spacer(modifier = Modifier.width(12.dp))
-
-        val context = LocalContext.current
-        val imageRequest = remember(song.albumArtUri) {
-            ImageRequest.Builder(context)
-                .data(song.albumArtUri)
-                .crossfade(true)
-                .size(128, 128) // Small size for list items
-                .build()
-        }
-
-        AsyncImage(
-            model = imageRequest,
-            contentDescription = null,
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
             modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(8.dp)),
-            contentScale = ContentScale.Crop,
-            placeholder = musicIconPainter,
-            error = musicIconPainter
-        )
-
-        Spacer(modifier = Modifier.width(12.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = song.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+                .fillMaxWidth()
+                .background(
+                    if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                    else Color.Transparent
                 )
-                if (song.isLossless) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    SqBadge()
-                }
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isSelectionMode) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onClick() },
+                    modifier = Modifier.size(28.dp)
+                )
+            } else {
+                Text(
+                    text = (index + 1).toString(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(28.dp),
+                    textAlign = TextAlign.End
+                )
             }
-            Text(
-                text = song.artist,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (isPlaying) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            val imageRequest = remember(song.albumArtUri, thumbPx) {
+                ImageRequest.Builder(context)
+                    .data(song.albumArtUri)
+                    .crossfade(true)
+                    .size(thumbPx, thumbPx)
+                    .build()
+            }
+
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+                contentScale = ContentScale.Crop,
+                placeholder = musicIconPainter,
+                error = musicIconPainter
             )
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = song.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (song.isLossless) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        SqBadge()
+                    }
+                }
+                Text(
+                    text = song.artist,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isPlaying) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (isPlaying && !isSelectionMode) {
+                NowPlayingAnimation()
+            }
         }
 
-        if (isPlaying && !isSelectionMode) {
-            NowPlayingAnimation()
+        if (showDivider) {
+            // Indented past padding (16) + index/checkbox (28) + gap (12) + artwork (48) + gap (12)
+            HorizontalDivider(
+                modifier = Modifier.padding(start = 116.dp),
+                thickness = Dp.Hairline,
+                color = dividerColor
+            )
         }
     }
 }

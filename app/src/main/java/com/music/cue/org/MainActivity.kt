@@ -6,6 +6,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -14,13 +16,16 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.music.cue.org.repos.SongRepos
 import com.music.cue.org.screens.discover.HomeFeedScreen
@@ -39,6 +44,9 @@ import com.music.cue.org.ui.components.BottomChromeScrim
 import com.music.cue.org.ui.components.DockLayoutDefaults
 import com.music.cue.org.ui.components.ExpandingPlayer
 import com.music.cue.org.ui.components.FloatingBottomNavDock
+import com.music.cue.org.ui.components.LocalLiquidGlassBackdrop
+import com.music.cue.org.ui.components.liquidGlassBackdropSource
+import com.music.cue.org.ui.components.rememberLiquidGlassBackdrop
 import com.music.cue.org.ui.theme.CueTheme
 import com.music.cue.org.utils.Permissions
 import com.music.cue.org.utils.UserPrefs
@@ -120,19 +128,29 @@ class MainActivity : ComponentActivity() {
 
                         val hasMiniPlayer = selectedSong != null
                         val sharedBottomPadding = DockLayoutDefaults.listBottomPadding(hasMiniPlayer = hasMiniPlayer)
+                        val backdrop = rememberLiquidGlassBackdrop()
+                        val expandFractionState = remember { mutableFloatStateOf(0f) }
 
+                        CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdrop) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(MaterialTheme.colorScheme.background)
                         ) {
+                        // ONLY the scrolling tab container is recorded into the shared backdrop layer
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .liquidGlassBackdropSource(backdrop)
                                 .statusBarsPadding()
                                 .navigationBarsPadding()
                         ) {
-                            when (selectedMainTab) {
+                            Crossfade(
+                                targetState = selectedMainTab,
+                                animationSpec = tween(durationMillis = 175),
+                                label = "main_tab_crossfade"
+                            ) { tab ->
+                            when (tab) {
                                 MainTab.Home -> HomeFeedScreen(
                                     allSongs = allSongs,
                                     playlists = playlistsTab,
@@ -151,8 +169,8 @@ class MainActivity : ComponentActivity() {
                                     onShuffleMix = { songs, source ->
                                         homeScreenViewModel.playShuffled(songs, source)
                                     },
-                                    onOpenGroup = { tab, name, key ->
-                                        homeScreenViewModel.openLibraryGroup(tab, name, key)
+                                    onOpenGroup = { groupTab, name, key ->
+                                        homeScreenViewModel.openLibraryGroup(groupTab, name, key)
                                     },
                                     onSelectSortOrder = { homeScreenViewModel.setSortOrder(it) },
                                     onSelectThemeMode = { homeScreenViewModel.setThemeMode(it) },
@@ -168,8 +186,8 @@ class MainActivity : ComponentActivity() {
                                     onSongClick = { song, queue, source ->
                                         homeScreenViewModel.onSongSelected(song, queue, source)
                                     },
-                                    onOpenAlbum = { tab, name, key ->
-                                        homeScreenViewModel.openLibraryGroup(tab, name, key)
+                                    onOpenAlbum = { groupTab, name, key ->
+                                        homeScreenViewModel.openLibraryGroup(groupTab, name, key)
                                     }
                                 )
 
@@ -181,8 +199,8 @@ class MainActivity : ComponentActivity() {
                                     onShuffleMix = { songs, source ->
                                         homeScreenViewModel.playShuffled(songs, source)
                                     },
-                                    onOpenPlaylist = { tab, name, key ->
-                                        homeScreenViewModel.openLibraryGroup(tab, name, key)
+                                    onOpenPlaylist = { groupTab, name, key ->
+                                        homeScreenViewModel.openLibraryGroup(groupTab, name, key)
                                     },
                                     onCreatePlaylist = { name ->
                                         homeScreenViewModel.createPlaylistAndAddSelected(name)
@@ -211,29 +229,39 @@ class MainActivity : ComponentActivity() {
                                     onSongClick = { song, queue, source ->
                                         homeScreenViewModel.onSongSelected(song, queue, source)
                                     },
-                                    onOpenGroup = { tab, name, key ->
-                                        homeScreenViewModel.openLibraryGroup(tab, name, key)
+                                    onOpenGroup = { groupTab, name, key ->
+                                        homeScreenViewModel.openLibraryGroup(groupTab, name, key)
                                     }
                                 )
+                            }
                             }
                         }
 
                         // Subtle OLED bottom edge scrim behind floating dock and mini-player
                         BottomChromeScrim(
                             hasMiniPlayer = hasMiniPlayer,
-                            modifier = Modifier.align(Alignment.BottomCenter)
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .graphicsLayer {
+                                    alpha = (1f - expandFractionState.floatValue * 1.6f).coerceIn(0f, 1f)
+                                }
                         )
 
-                        // Floating 5-tab Liquid Glass bottom navigation dock
+                        // Floating 5-tab capsule Liquid Glass bottom navigation dock
                         FloatingBottomNavDock(
                             selectedTab = selectedMainTab,
                             onTabSelected = { homeScreenViewModel.onMainTabSelected(it) },
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .navigationBarsPadding()
+                                .graphicsLayer {
+                                    val f = expandFractionState.floatValue
+                                    alpha = (1f - f * 2.2f).coerceIn(0f, 1f)
+                                    translationY = f * 48f
+                                }
                         )
 
-                        // Expanding mini-player pill floating above the dock & full-screen Now Playing
+                        // Expanding mini-player capsule floating above the dock & full-screen Now Playing
                         if (selectedSong != null) {
                             ExpandingPlayer(
                                 song = selectedSong,
@@ -248,6 +276,7 @@ class MainActivity : ComponentActivity() {
                                 audioQuality = currentAudioQuality,
                                 lyrics = currentLyrics,
                                 playlists = playlistsTab.map { it.name },
+                                expandFractionState = expandFractionState,
                                 onTogglePlay = { homeScreenViewModel.togglePlayPause() },
                                 onNext = { homeScreenViewModel.next() },
                                 onPrevious = { homeScreenViewModel.previous() },
@@ -275,7 +304,8 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                         }
-                    }
+                        }
+                        }
                 }
                 }
             }

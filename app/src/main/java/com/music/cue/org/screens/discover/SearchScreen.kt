@@ -185,20 +185,30 @@ fun SearchScreen(
                     contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding)
                 ) {
                     if (songs.isNotEmpty()) {
+                        val shownSongs = songs.take(25)
                         item(key = "sec_songs") { SearchSectionHeader("Songs") }
-                        itemsIndexed(songs.take(25), key = { _, s -> "sr_song_${s.id}" }) { idx, song ->
+                        itemsIndexed(
+                            items = shownSongs,
+                            key = { _, s -> "sr_song_${s.id}" },
+                            contentType = { _, _ -> "song_item" }
+                        ) { idx, song ->
                             SongListItem(
                                 index = idx,
                                 song = song,
                                 isPlaying = song.id == selectedSongId && isPlaying,
                                 musicIconPainter = musicIconPainter,
+                                showDivider = idx < shownSongs.lastIndex,
                                 onClick = { onSongClick(song, songs, "Search") }
                             )
                         }
                     }
                     if (playlists.isNotEmpty()) {
                         item(key = "sec_playlists") { SearchSectionHeader("Playlists") }
-                        itemsIndexed(playlists, key = { _, g -> "sr_pl_${g.key}" }) { idx, item ->
+                        itemsIndexed(
+                            items = playlists,
+                            key = { _, g -> "sr_pl_${g.key}" },
+                            contentType = { _, _ -> "group_item" }
+                        ) { idx, item ->
                             GroupListItem(
                                 index = idx,
                                 item = item,
@@ -207,13 +217,18 @@ fun SearchScreen(
                                 folderIconPainter = folderIconPainter,
                                 musicIconPainter = musicIconPainter,
                                 playlistIconPainter = playlistIconPainter,
+                                showDivider = idx < playlists.lastIndex,
                                 onClick = { onOpenGroup(HomeTab.Playlists, item.name, item.key) }
                             )
                         }
                     }
                     if (folders.isNotEmpty()) {
                         item(key = "sec_folders") { SearchSectionHeader("Folders") }
-                        itemsIndexed(folders, key = { _, g -> "sr_folder_${g.key}" }) { idx, item ->
+                        itemsIndexed(
+                            items = folders,
+                            key = { _, g -> "sr_folder_${g.key}" },
+                            contentType = { _, _ -> "group_item" }
+                        ) { idx, item ->
                             GroupListItem(
                                 index = idx,
                                 item = item,
@@ -221,13 +236,18 @@ fun SearchScreen(
                                 personIconPainter = personIconPainter,
                                 folderIconPainter = folderIconPainter,
                                 musicIconPainter = musicIconPainter,
+                                showDivider = idx < folders.lastIndex,
                                 onClick = { onOpenGroup(HomeTab.Folders, item.name, item.key) }
                             )
                         }
                     }
                     if (albums.isNotEmpty()) {
                         item(key = "sec_albums") { SearchSectionHeader("Albums") }
-                        itemsIndexed(albums, key = { _, g -> "sr_album_${g.key}" }) { idx, item ->
+                        itemsIndexed(
+                            items = albums,
+                            key = { _, g -> "sr_album_${g.key}" },
+                            contentType = { _, _ -> "group_item" }
+                        ) { idx, item ->
                             GroupListItem(
                                 index = idx,
                                 item = item,
@@ -235,13 +255,18 @@ fun SearchScreen(
                                 personIconPainter = personIconPainter,
                                 folderIconPainter = folderIconPainter,
                                 musicIconPainter = musicIconPainter,
+                                showDivider = idx < albums.lastIndex,
                                 onClick = { onOpenGroup(HomeTab.Albums, item.name, item.key) }
                             )
                         }
                     }
                     if (artists.isNotEmpty()) {
                         item(key = "sec_artists") { SearchSectionHeader("Artists") }
-                        itemsIndexed(artists, key = { _, g -> "sr_artist_${g.key}" }) { idx, item ->
+                        itemsIndexed(
+                            items = artists,
+                            key = { _, g -> "sr_artist_${g.key}" },
+                            contentType = { _, _ -> "group_item" }
+                        ) { idx, item ->
                             GroupListItem(
                                 index = idx,
                                 item = item,
@@ -249,6 +274,7 @@ fun SearchScreen(
                                 personIconPainter = personIconPainter,
                                 folderIconPainter = folderIconPainter,
                                 musicIconPainter = musicIconPainter,
+                                showDivider = idx < artists.lastIndex,
                                 onClick = { onOpenGroup(HomeTab.Artists, item.name, item.key) }
                             )
                         }
