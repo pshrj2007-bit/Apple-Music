@@ -97,7 +97,8 @@ fun SearchScreen(
                 .padding(horizontal = 16.dp, vertical = 4.dp)
                 .height(46.dp),
             cornerRadius = 23.dp,
-            shadowElevation = 2.dp
+            shadowElevation = 2.dp,
+            useBackdropBlur = true
         ) {
             Row(
                 modifier = Modifier

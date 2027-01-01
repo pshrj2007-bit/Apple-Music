@@ -1,6 +1,8 @@
 package com.music.cue.org.ui.components
 
-import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -9,17 +11,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -27,219 +25,221 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.music.cue.org.utils.LocalAppSettings
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazePerformanceMode
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.glass.ContinuousRoundedCornerShape
+import dev.chrisbanes.haze.glass.GlassStyle
+import dev.chrisbanes.haze.glass.hazeGlass
+import dev.chrisbanes.haze.glass.hazeGlassContainer
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
 /**
- * Shared screen-level backdrop handle for live Liquid Glass refraction/blur.
+ * Shared screen-level backdrop handle backed by Haze 2 [HazeState].
  *
- * The scrolling content container records once per draw pass into [layer] and
- * updates [originInRoot]. Glass capsules read both values strictly in the Draw
- * phase to draw the shifted slice underneath translucent tints and specular
- * rim borders — never blurring foreground text, icons, or artwork.
+ * Wrap scrolling content or ambient mesh backdrops with [Modifier.liquidGlassBackdropSource]
+ * (never wrap the floating dock or glass overlays themselves to avoid feedback loops).
  */
 @Stable
 class LiquidGlassBackdropState(
-    val layer: GraphicsLayer
-) {
-    var originInRoot by mutableStateOf(Offset.Zero)
-}
+    val hazeState: HazeState
+)
 
 @Composable
 fun rememberLiquidGlassBackdrop(): LiquidGlassBackdropState {
-    val layer = rememberGraphicsLayer()
-    return remember(layer) { LiquidGlassBackdropState(layer) }
+    val hazeState = rememberHazeState()
+    return remember(hazeState) { LiquidGlassBackdropState(hazeState) }
 }
 
 val LocalLiquidGlassBackdrop = staticCompositionLocalOf<LiquidGlassBackdropState?> { null }
 
 /**
- * Records this container's draw output into [backdrop] once per frame and draws
- * it cleanly without double-drawing content.
- *
- * Only wrap the scrolling tab container — never wrap the floating dock or
- * mini-player to avoid self-capture feedback loops.
+ * Marks this container as a live Haze 2 backdrop source.
  */
 fun Modifier.liquidGlassBackdropSource(
     backdrop: LiquidGlassBackdropState
-): Modifier = this
-    .onGloballyPositioned { coords ->
-        val pos = coords.positionInRoot()
-        if (backdrop.originInRoot != pos) {
-            backdrop.originInRoot = pos
-        }
-    }
-    .drawWithContent {
-        backdrop.layer.record {
-            this@drawWithContent.drawContent()
-        }
-        drawLayer(backdrop.layer)
-    }
+): Modifier = this.hazeSource(backdrop.hazeState)
 
-private const val LIQUID_GLASS_AGSL_SHADER = """
-uniform shader content;
-uniform float2 size;
-
-half4 main(float2 fragCoord) {
-    float2 halfSize = size * 0.5;
-    float radius = min(halfSize.x, halfSize.y);
-    float2 p = fragCoord - halfSize;
-    float2 q = abs(p) - (halfSize - float2(radius));
-    float sdf = length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
-
-    // Only bend near the outer capsule rim; keep center text razor sharp.
-    float rimWidth = max(radius * 0.42, 6.0);
-    float edgeT = clamp(1.0 + (sdf / rimWidth), 0.0, 1.0);
-    float lens = edgeT * edgeT;
-
-    float2 dir = length(p) > 0.001 ? normalize(p) : float2(0.0);
-    float2 offset = dir * lens * 5.0;
-    float2 sampleCoord = clamp(fragCoord - offset, float2(0.0), max(size - float2(1.0), float2(0.0)));
-    half4 color = content.eval(sampleCoord);
-
-    // Subtle angled top-left to bottom-right specular rim sheen
-    float diag = clamp(1.0 - ((fragCoord.x + fragCoord.y) / max(size.x + size.y, 1.0)), 0.0, 1.0);
-    float sheen = lens * diag * 0.08;
-    return half4(clamp(color.rgb + half3(sheen), half3(0.0), half3(1.0)), color.a);
-}
-"""
-
-@androidx.annotation.RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun createLiquidGlassRenderEffectTiramisu(
-    widthPx: Int,
-    heightPx: Int,
-    blurRadiusPx: Float,
-    useRefraction: Boolean
-): androidx.compose.ui.graphics.RenderEffect? {
-    val blurEffect = if (blurRadiusPx > 0f) {
-        android.graphics.RenderEffect.createBlurEffect(
-            blurRadiusPx,
-            blurRadiusPx,
-            android.graphics.Shader.TileMode.CLAMP
-        )
+/**
+ * Wraps adjacent glass controls so Haze 2 merges nearby pills with smooth liquid bridges.
+ */
+@Composable
+fun Modifier.hazeGlassCluster(
+    spacing: Dp = 10.dp,
+    scrollState: ScrollableState? = null
+): Modifier {
+    val settings = LocalAppSettings.current
+    return if (settings.liquidGlassEnabled && !settings.reduceDynamicBlur) {
+        this.hazeGlassContainer(spacing = spacing, scrollState = scrollState)
     } else {
-        null
-    }
-
-    if (!useRefraction || widthPx <= 0 || heightPx <= 0) {
-        return blurEffect?.asComposeRenderEffect()
-    }
-
-    return runCatching {
-        val shader = android.graphics.RuntimeShader(LIQUID_GLASS_AGSL_SHADER).apply {
-            setFloatUniform("size", widthPx.toFloat(), heightPx.toFloat())
-        }
-        val lensEffect = android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content")
-        val finalEffect = if (blurEffect != null) {
-            android.graphics.RenderEffect.createChainEffect(lensEffect, blurEffect)
-        } else {
-            lensEffect
-        }
-        finalEffect.asComposeRenderEffect()
-    }.getOrElse {
-        blurEffect?.asComposeRenderEffect()
+        this
     }
 }
 
 /**
- * Draws the live blurred (and on API 33+, subtly capsule-refracted) slice of
- * [LocalLiquidGlassBackdrop] behind a glass capsule, translating by
- * (backdropOrigin - glassPos) in the Draw phase. Falls back cleanly (no-op)
- * on API 24–30 so callers' translucent tint and specular rim border provide
- * crisp frosted glass.
- *
- * Always place this composable *behind* foreground text/icons inside a Box so
- * foreground content remains razor sharp and never receives RenderEffect blur.
+ * Resolves Haze 2 [HazePerformanceMode] from user settings.
+ */
+@Composable
+fun rememberHazePerformanceMode(): HazePerformanceMode {
+    val settings = LocalAppSettings.current
+    return if (settings.betterGlassPerformance || settings.reduceDynamicBlur) {
+        HazePerformanceMode.Performance
+    } else {
+        HazePerformanceMode.Default
+    }
+}
+
+/**
+ * Builds and remembers a Haze 2 [GlassStyle] with [ContinuousRoundedCornerShape],
+ * rim highlights, subtle edge outline, and tactile pressed refraction response.
+ */
+@Composable
+fun rememberAppleGlassStyle(
+    cornerRadius: Dp = 24.dp,
+    clear: Boolean = false,
+    tintColor: Color = Color.Unspecified,
+    rimIntensity: Float = 0.28f,
+    edgeOutlineColor: Color = Color.White.copy(alpha = 0.22f),
+    edgeOutlineWidth: Dp = 0.75.dp,
+    reduceMotion: Boolean = false
+): GlassStyle {
+    return remember(cornerRadius, clear, tintColor, rimIntensity, edgeOutlineColor, edgeOutlineWidth, reduceMotion) {
+        val base = if (clear) GlassStyle.clear else GlassStyle.regular
+        base.then {
+            shape(ContinuousRoundedCornerShape(cornerRadius))
+            if (tintColor != Color.Unspecified) {
+                tint(tintColor)
+            }
+            rimHighlight(rimIntensity, 1.dp, 0.45f)
+            edgeOutline(edgeOutlineColor, edgeOutlineWidth, 0.35f)
+            if (!reduceMotion) {
+                pressed {
+                    lightingIntensity(1.0f)
+                    refractionMultiplier(1.08f)
+                    whitePointDelta(0.06f)
+                    scale(0.97f)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Applies real Haze 2 Liquid Glass when enabled, or a crisp frosted translucent fallback
+ * when `!liquidGlassEnabled || reduceDynamicBlur`.
+ */
+fun Modifier.hazeGlassPill(
+    backdrop: LiquidGlassBackdropState?,
+    cornerRadius: Dp = 24.dp,
+    shape: Shape = ContinuousRoundedCornerShape(cornerRadius),
+    clear: Boolean = false,
+    tintColor: Color = Color.Unspecified,
+    fallbackColor: Color = Color(0xFF1A1A1E).copy(alpha = 0.88f),
+    interactionSource: InteractionSource? = null
+): Modifier = composed {
+    val settings = LocalAppSettings.current
+    val useGlass = backdrop != null && settings.liquidGlassEnabled && !settings.reduceDynamicBlur
+    if (useGlass) {
+        val performanceMode = rememberHazePerformanceMode()
+        val style = rememberAppleGlassStyle(
+            cornerRadius = cornerRadius,
+            clear = clear,
+            tintColor = tintColor,
+            reduceMotion = settings.reduceAnimation
+        )
+        this.hazeGlass(
+            input = HazeInput.Sources(backdrop.hazeState),
+            style = style,
+            performanceMode = performanceMode,
+            interactionSource = interactionSource
+        )
+    } else {
+        this
+            .clip(shape)
+            .background(if (tintColor != Color.Unspecified) tintColor.copy(alpha = tintColor.alpha.coerceAtLeast(0.75f)) else fallbackColor)
+    }
+}
+
+/**
+ * Applies a remembered Haze 2 blur surface over [backdrop], with clean fallback when blur is reduced.
+ */
+fun Modifier.hazeBlurSurface(
+    backdrop: LiquidGlassBackdropState?,
+    blurRadius: Dp = 24.dp,
+    tintColor: Color = Color(0xFF0A0A0D).copy(alpha = 0.45f),
+    backgroundColor: Color = Color(0xFF0A0A0D)
+): Modifier = composed {
+    val settings = LocalAppSettings.current
+    val useBlur = backdrop != null && settings.liquidGlassEnabled && !settings.reduceDynamicBlur
+    if (useBlur) {
+        val performanceMode = rememberHazePerformanceMode()
+        val style = remember(blurRadius, tintColor, backgroundColor) {
+            HazeBlurStyle {
+                blurEnabled(true)
+                blurRadius(blurRadius)
+                backgroundColor(backgroundColor)
+                colorEffects(listOf(HazeColorEffect.tint(tintColor)))
+            }
+        }
+        this.hazeBlur(
+            input = HazeInput.Sources(backdrop.hazeState),
+            style = style,
+            performanceMode = performanceMode
+        )
+    } else {
+        this.background(backgroundColor.copy(alpha = 0.90f))
+    }
+}
+
+/**
+ * Draws a Haze 2 Liquid Glass backdrop slice behind foreground text/icons inside a Box.
+ * Falls back cleanly to a no-op when glass or dynamic blur is disabled so callers'
+ * frosted scrim remains crisp and legible.
  */
 @Composable
 fun LiquidGlassBackdropLayer(
     modifier: Modifier = Modifier,
     shape: Shape = CircleShape,
-    blurRadius: Dp = 18.dp
+    blurRadius: Dp = 18.dp,
+    cornerRadius: Dp = 28.dp,
+    tintColor: Color = Color(0xFF101014).copy(alpha = 0.24f),
+    clear: Boolean = false
 ) {
     val backdrop = LocalLiquidGlassBackdrop.current ?: return
-    val settings = com.music.cue.org.utils.LocalAppSettings.current
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    val settings = LocalAppSettings.current
     if (!settings.liquidGlassEnabled || settings.reduceDynamicBlur) return
 
-    val effectiveBlur = if (settings.betterGlassPerformance) {
-        (blurRadius * 0.55f).coerceAtLeast(6.dp)
-    } else {
-        blurRadius
-    }
-    val useRefraction = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        !settings.betterGlassPerformance &&
-        !settings.reduceAnimation
-
-    val density = LocalDensity.current
-    val blurRadiusPx = with(density) { effectiveBlur.toPx() }
-    var glassPosInRoot by remember { mutableStateOf(Offset.Zero) }
-    var layerWidthPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    var layerHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-
-    val cachedEffect = remember(blurRadiusPx, layerWidthPx, layerHeightPx, useRefraction) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            createLiquidGlassRenderEffectTiramisu(
-                widthPx = layerWidthPx,
-                heightPx = layerHeightPx,
-                blurRadiusPx = blurRadiusPx,
-                useRefraction = useRefraction
-            )
-        } else if (blurRadiusPx > 0f) {
-            android.graphics.RenderEffect.createBlurEffect(
-                blurRadiusPx,
-                blurRadiusPx,
-                android.graphics.Shader.TileMode.CLAMP
-            ).asComposeRenderEffect()
-        } else {
-            null
-        }
-    }
+    val performanceMode = rememberHazePerformanceMode()
+    val effectiveRadius = if (shape == CircleShape) 50.dp else cornerRadius
+    val style = rememberAppleGlassStyle(
+        cornerRadius = effectiveRadius,
+        clear = clear,
+        tintColor = tintColor,
+        reduceMotion = settings.reduceAnimation
+    )
 
     Box(
         modifier = modifier
-            .onGloballyPositioned { coords ->
-                val pos = coords.positionInRoot()
-                if (glassPosInRoot != pos) {
-                    glassPosInRoot = pos
-                }
-                val w = coords.size.width
-                val h = coords.size.height
-                if (layerWidthPx != w || layerHeightPx != h) {
-                    layerWidthPx = w
-                    layerHeightPx = h
-                }
-            }
-            .graphicsLayer {
-                this.shape = shape
-                clip = true
-                renderEffect = cachedEffect
-            }
-            .drawBehind {
-                val offset = backdrop.originInRoot - glassPosInRoot
-                translate(left = offset.x, top = offset.y) {
-                    drawLayer(backdrop.layer)
-                }
-            }
+            .clip(shape)
+            .hazeGlass(
+                input = HazeInput.Sources(backdrop.hazeState),
+                style = style,
+                performanceMode = performanceMode
+            )
     )
 }
 
 /**
- * Styling tokens for pure-Compose Liquid Glass chrome.
- *
- * Uses layered translucent fills, specular highlight borders, inner hairline strokes,
- * and soft ambient shadows. On API 31+, pair with [LiquidGlassBackdropLayer] behind
- * foreground content for real live backdrop blur.
+ * Styling tokens for Liquid Glass fallback fills, specular highlight borders,
+ * inner hairline strokes, and soft ambient shadows.
  */
 @Immutable
 data class LiquidGlassColors(
@@ -260,12 +260,12 @@ object LiquidGlassDefaults {
         emphasized: Boolean = false,
         useSolidFallback: Boolean = false
     ): LiquidGlassColors {
-        val supportsLiveBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !useSolidFallback
+        val useTranslucent = !useSolidFallback
         return if (isDark) {
             if (emphasized) {
                 LiquidGlassColors(
-                    topFill = Color(0xFF28282C).copy(alpha = if (supportsLiveBlur) 0.56f else 0.90f),
-                    bottomFill = Color(0xFF161619).copy(alpha = if (supportsLiveBlur) 0.66f else 0.94f),
+                    topFill = Color(0xFF28282C).copy(alpha = if (useTranslucent) 0.42f else 0.90f),
+                    bottomFill = Color(0xFF161619).copy(alpha = if (useTranslucent) 0.54f else 0.94f),
                     sheenTop = Color.White.copy(alpha = 0.16f),
                     borderTop = Color.White.copy(alpha = 0.34f),
                     borderMid = Color.White.copy(alpha = 0.12f),
@@ -276,8 +276,8 @@ object LiquidGlassDefaults {
                 )
             } else {
                 LiquidGlassColors(
-                    topFill = Color(0xFF222225).copy(alpha = if (supportsLiveBlur) 0.50f else 0.86f),
-                    bottomFill = Color(0xFF18181A).copy(alpha = if (supportsLiveBlur) 0.60f else 0.92f),
+                    topFill = Color(0xFF222225).copy(alpha = if (useTranslucent) 0.38f else 0.86f),
+                    bottomFill = Color(0xFF18181A).copy(alpha = if (useTranslucent) 0.48f else 0.92f),
                     sheenTop = Color.White.copy(alpha = 0.11f),
                     borderTop = Color.White.copy(alpha = 0.26f),
                     borderMid = Color.White.copy(alpha = 0.10f),
@@ -290,8 +290,8 @@ object LiquidGlassDefaults {
         } else {
             if (emphasized) {
                 LiquidGlassColors(
-                    topFill = Color.White.copy(alpha = if (supportsLiveBlur) 0.66f else 0.94f),
-                    bottomFill = Color(0xFFF2F2F7).copy(alpha = if (supportsLiveBlur) 0.60f else 0.92f),
+                    topFill = Color.White.copy(alpha = if (useTranslucent) 0.52f else 0.94f),
+                    bottomFill = Color(0xFFF2F2F7).copy(alpha = if (useTranslucent) 0.48f else 0.92f),
                     sheenTop = Color.White.copy(alpha = 0.55f),
                     borderTop = Color.White.copy(alpha = 0.92f),
                     borderMid = Color.Black.copy(alpha = 0.07f),
@@ -302,8 +302,8 @@ object LiquidGlassDefaults {
                 )
             } else {
                 LiquidGlassColors(
-                    topFill = Color(0xFFF7F7FA).copy(alpha = if (supportsLiveBlur) 0.58f else 0.90f),
-                    bottomFill = Color(0xFFECECF1).copy(alpha = if (supportsLiveBlur) 0.54f else 0.88f),
+                    topFill = Color(0xFFF7F7FA).copy(alpha = if (useTranslucent) 0.46f else 0.90f),
+                    bottomFill = Color(0xFFECECF1).copy(alpha = if (useTranslucent) 0.44f else 0.88f),
                     sheenTop = Color.White.copy(alpha = 0.45f),
                     borderTop = Color.White.copy(alpha = 0.85f),
                     borderMid = Color.Black.copy(alpha = 0.06f),
@@ -318,14 +318,7 @@ object LiquidGlassDefaults {
 }
 
 /**
- * Pure-Compose Liquid Glass chrome modifier.
- *
- * Applies:
- * 1. Soft elevation shadow (optional)
- * 2. Clipping to [shape]
- * 3. Layered translucent vertical fill + subtle top specular sheen
- * 4. Top-to-bottom specular highlight outer rim border (0.5–1.dp)
- * 5. Inset inner hairline stroke for crisp glass rim depth
+ * Liquid Glass rim/fill modifier paired with Haze 2 [LiquidGlassBackdropLayer] or [LiquidGlassSurface].
  */
 fun Modifier.liquidGlass(
     cornerRadius: Dp = 22.dp,
@@ -338,7 +331,7 @@ fun Modifier.liquidGlass(
     tintOverride: Color? = null
 ): Modifier = composed {
     val dark = isDark ?: isSystemInDarkTheme()
-    val settings = com.music.cue.org.utils.LocalAppSettings.current
+    val settings = LocalAppSettings.current
     val solidFallback = !settings.liquidGlassEnabled || settings.reduceDynamicBlur
     val colors = LiquidGlassDefaults.colors(
         isDark = dark,
@@ -372,7 +365,6 @@ fun Modifier.liquidGlass(
             val borderPx = borderWidth.toPx()
             val innerPx = innerStrokeWidth.toPx()
 
-            // Base layered translucent fill
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(colors.topFill, colors.bottomFill)
@@ -380,12 +372,10 @@ fun Modifier.liquidGlass(
                 cornerRadius = corner
             )
 
-            // Optional subtle brand/scrim tint wash
             if (tintOverride != null) {
                 drawRoundRect(color = tintOverride, cornerRadius = corner)
             }
 
-            // Soft top specular sheen fading downwards
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     colorStops = arrayOf(
@@ -396,7 +386,6 @@ fun Modifier.liquidGlass(
                 cornerRadius = corner
             )
 
-            // Inner hairline stroke slightly inset from outer rim
             val insetInner = borderPx + innerPx / 2f
             if (size.width > insetInner * 2f && size.height > insetInner * 2f) {
                 drawRoundRect(
@@ -411,7 +400,6 @@ fun Modifier.liquidGlass(
                 )
             }
 
-            // Outer top-to-bottom specular highlight border
             val halfBorder = borderPx / 2f
             drawRoundRect(
                 brush = Brush.verticalGradient(
@@ -436,8 +424,7 @@ fun Modifier.liquidGlass(
 }
 
 /**
- * Convenience capsule/rounded container with pure-Compose Liquid Glass chrome
- * and optional live backdrop blur behind foreground content on API 31+.
+ * Convenience capsule/rounded container backed by Haze 2 Liquid Glass when [useBackdropBlur] is true.
  */
 @Composable
 fun LiquidGlassSurface(
@@ -472,7 +459,8 @@ fun LiquidGlassSurface(
             LiquidGlassBackdropLayer(
                 modifier = Modifier.matchParentSize(),
                 shape = shape,
-                blurRadius = blurRadius
+                blurRadius = blurRadius,
+                cornerRadius = cornerRadius
             )
         }
         Box(

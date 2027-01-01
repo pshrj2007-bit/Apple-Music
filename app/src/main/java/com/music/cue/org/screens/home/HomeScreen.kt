@@ -1159,7 +1159,8 @@ private fun LiquidGlassSearchPill(
     LiquidGlassSurface(
         modifier = modifier.height(44.dp),
         shape = CircleShape,
-        shadowElevation = 2.dp
+        shadowElevation = 2.dp,
+        useBackdropBlur = true
     ) {
         Row(
             modifier = Modifier

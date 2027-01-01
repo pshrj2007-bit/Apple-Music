@@ -69,7 +69,7 @@ import com.music.cue.org.screens.home.HomeTab
 import com.music.cue.org.screens.home.SortOrder
 import com.music.cue.org.screens.home.ThemeMode
 import com.music.cue.org.screens.home.components.SongListItem
-import com.music.cue.org.ui.components.liquidGlass
+import com.music.cue.org.ui.components.hazeGlassPill
 import com.music.cue.org.ui.theme.AppleBlueDock
 import com.music.cue.org.utils.HomeSectionId
 import com.music.cue.org.utils.LocalAppSettings
@@ -354,10 +354,11 @@ fun HomeFeedScreen(
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
-                                .liquidGlass(
+                                .hazeGlassPill(
+                                    backdrop = com.music.cue.org.ui.components.LocalLiquidGlassBackdrop.current,
                                     cornerRadius = 19.dp,
                                     shape = CircleShape,
-                                    shadowElevation = 4.dp
+                                    tintColor = Color(0xFF141418).copy(alpha = 0.28f)
                                 )
                                 .clickable {
                                     haptics.tap()

@@ -56,7 +56,7 @@ import com.music.cue.org.data.Song
 import com.music.cue.org.screens.home.GroupedItem
 import com.music.cue.org.screens.home.HomeTab
 import com.music.cue.org.screens.home.components.GroupListItem
-import com.music.cue.org.ui.components.liquidGlass
+import com.music.cue.org.ui.components.hazeGlassPill
 
 @Composable
 fun PlaylistsHubScreen(
@@ -106,7 +106,11 @@ fun PlaylistsHubScreen(
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .liquidGlass(cornerRadius = 19.dp, shadowElevation = 4.dp)
+                        .hazeGlassPill(
+                            backdrop = com.music.cue.org.ui.components.LocalLiquidGlassBackdrop.current,
+                            cornerRadius = 19.dp,
+                            tintColor = Color(0xFF141418).copy(alpha = 0.28f)
+                        )
                         .clickable { showCreateDialog = true },
                     contentAlignment = Alignment.Center
                 ) {
