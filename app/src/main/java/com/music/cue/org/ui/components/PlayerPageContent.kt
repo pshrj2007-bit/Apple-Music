@@ -331,7 +331,8 @@ fun PlayerPageContent(
     onResetLyricOffset: () -> Unit = {},
     outputDeviceName: String = "This phone",
     lyricsSourceLabel: String? = null,
-    showLyricOffsetBar: Boolean = false
+    showLyricOffsetBar: Boolean = false,
+    playbackSpeed: Float = 1f
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
