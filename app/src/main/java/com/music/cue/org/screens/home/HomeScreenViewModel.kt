@@ -173,6 +173,9 @@ class HomeScreenViewModel(
     private val _currentLyrics = MutableStateFlow<List<LyricLine>>(emptyList())
     val currentLyrics: StateFlow<List<LyricLine>> = _currentLyrics.asStateFlow()
 
+    private val _currentLyricOffsetMs = MutableStateFlow(0L)
+    val currentLyricOffsetMs: StateFlow<Long> = _currentLyricOffsetMs.asStateFlow()
+
     private val alacCache = mutableMapOf<Long, Boolean>()
     private val qualityCache = mutableMapOf<Long, AudioQualityInfo>()
     private val lyricsCache = mutableMapOf<Long, List<LyricLine>>()
@@ -496,12 +499,31 @@ class HomeScreenViewModel(
         _recentlyPlayedSongs.value = ids.mapNotNull { songMap[it] }
     }
 
+    fun adjustLyricOffset(deltaMs: Long) {
+        val song = _selectedSong.value ?: return
+        val next = (_currentLyricOffsetMs.value + deltaMs).coerceIn(-10_000L, 10_000L)
+        _currentLyricOffsetMs.value = next
+        userPrefs.setLyricOffsetMs(song.id.toString(), next)
+    }
+
+    fun resetLyricOffset() {
+        val song = _selectedSong.value ?: return
+        _currentLyricOffsetMs.value = 0L
+        userPrefs.setLyricOffsetMs(song.id.toString(), 0L)
+    }
+
     private fun inspectTrackAsync(song: Song) {
         inspectSongJob?.cancel()
+        _currentLyricOffsetMs.value = userPrefs.getLyricOffsetMs(song.id.toString())
         val cachedQuality = qualityCache[song.id]
         val cachedLyrics = lyricsCache[song.id]
         if (cachedQuality != null) {
             _currentAudioQuality.value = cachedQuality
+            PlaybackService.instance?.updateTrackReplayGain(
+                gainDb = cachedQuality.effectiveReplayGainDb(),
+                peak = cachedQuality.replayGainTrackPeak,
+                source = cachedQuality.replayGainSource
+            )
         }
         if (cachedLyrics != null) {
             _currentLyrics.value = cachedLyrics
@@ -527,6 +549,13 @@ class HomeScreenViewModel(
             if (_selectedSong.value?.id == song.id) {
                 _currentAudioQuality.value = quality
                 _currentLyrics.value = lyrics
+                withContext(Dispatchers.Main) {
+                    PlaybackService.instance?.updateTrackReplayGain(
+                        gainDb = quality.effectiveReplayGainDb(),
+                        peak = quality.replayGainTrackPeak,
+                        source = quality.replayGainSource
+                    )
+                }
             }
         }
     }

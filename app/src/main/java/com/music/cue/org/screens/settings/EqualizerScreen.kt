@@ -38,6 +38,7 @@ fun EqualizerScreen(
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onBack: () -> Unit
 ) {
+    val haptics = com.music.cue.org.utils.rememberHapticsManager()
     val isFloat = settings.outputPrecision == OutputPrecision.FLOAT_32
     val isBypassed = bitPerfectActive || isFloat
 
@@ -61,9 +62,9 @@ fun EqualizerScreen(
                 ) {
                     Text(
                         text = if (bitPerfectActive) {
-                            "Bypassed in bit-perfect mode"
+                            "EQ, loudness normalization & L/R balance bypassed in bit-perfect mode"
                         } else {
-                            "L/R balance & effects bypass in 32-bit float mode"
+                            "EQ, loudness normalization & L/R balance bypassed in 32-bit float mode"
                         },
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
@@ -132,6 +133,7 @@ fun EqualizerScreen(
                 )
                 TextButton(
                     onClick = {
+                        haptics.confirm()
                         onUpdateSettings {
                             it.copy(
                                 eqPreampDb = 0f,
@@ -162,6 +164,10 @@ fun EqualizerScreen(
                             Slider(
                                 value = gain,
                                 onValueChange = { v ->
+                                    val snapped = kotlin.math.round(v * 2f) / 2f
+                                    if (snapped != gain) {
+                                        haptics.segmentFrequentTick()
+                                    }
                                     onUpdateSettings { current ->
                                         val updated = current.eqBandsDb.toMutableList()
                                         while (updated.size < 7) updated.add(0f)
@@ -204,6 +210,7 @@ fun EqualizerScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         val balLabel = when {
+                            isBypassed -> "Bypassed"
                             settings.channelBalance < -0.05f -> "L ${(kotlin.math.abs(settings.channelBalance) * 100).toInt()}%"
                             settings.channelBalance > 0.05f -> "R ${(settings.channelBalance * 100).toInt()}%"
                             else -> "Center"
@@ -211,12 +218,15 @@ fun EqualizerScreen(
                         Text(
                             text = balLabel,
                             fontSize = 13.sp,
-                            color = settingsSubtitleColor()
+                            color = if (isBypassed) Color(0xFFFF9F0A) else settingsSubtitleColor()
                         )
                     }
                     Slider(
                         value = settings.channelBalance,
                         onValueChange = { v ->
+                            val wasCenter = kotlin.math.abs(settings.channelBalance) < 0.03f
+                            val isNowCenter = kotlin.math.abs(v) < 0.03f
+                            if (!wasCenter && isNowCenter) haptics.segmentTick()
                             onUpdateSettings { it.copy(channelBalance = v.coerceIn(-1f, 1f)) }
                         },
                         valueRange = -1f..1f,
@@ -227,7 +237,11 @@ fun EqualizerScreen(
                         )
                     )
                     Text(
-                        text = "Applied via custom 16-bit PCM stereo processor. Bypassed in 32-bit float or bit-perfect mode.",
+                        text = if (isBypassed) {
+                            "Bypassed (${if (bitPerfectActive) "bit-perfect USB DAC" else "32-bit float output"}). Switch to 16-bit PCM standard mixer to adjust L/R balance."
+                        } else {
+                            "Applied via custom 16-bit PCM stereo processor. Bypassed in 32-bit float, non-stereo, or bit-perfect mode."
+                        },
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
                         color = settingsSubtitleColor()

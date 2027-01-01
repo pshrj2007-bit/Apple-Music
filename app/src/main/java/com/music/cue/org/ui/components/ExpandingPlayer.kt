@@ -109,12 +109,19 @@ fun ExpandingPlayer(
     onGoToFolder: (Song) -> Unit,
     modifier: Modifier = Modifier,
     expandFractionState: MutableFloatState? = null,
+    lyricOffsetMs: Long = 0L,
+    onAdjustLyricOffset: (Long) -> Unit = {},
+    onResetLyricOffset: () -> Unit = {},
+    bitPerfectStatus: com.music.cue.org.utils.BitPerfectStatus = com.music.cue.org.utils.BitPerfectStatus(),
+    outputRouteStatus: com.music.cue.org.utils.OutputRouteStatus = com.music.cue.org.utils.OutputRouteStatus(),
+    telemetry: com.music.cue.org.playback.PlaybackTelemetry = com.music.cue.org.playback.PlaybackTelemetry()
 ) {
     if (song == null) return
 
     val context = LocalContext.current
     val density = LocalDensity.current
     val appSettings = LocalAppSettings.current
+    val haptics = com.music.cue.org.utils.rememberHapticsManager()
     val coroutineScope = rememberCoroutineScope()
     val glassColors = remember { LiquidGlassDefaults.colors(isDark = true, emphasized = true) }
 
@@ -421,8 +428,14 @@ fun ExpandingPlayer(
                             MiniPlayerContent(
                                 song = song,
                                 isPlaying = isPlaying,
-                                onTogglePlay = onTogglePlay,
-                                onNext = onNext
+                                onTogglePlay = {
+                                    haptics.tap()
+                                    onTogglePlay()
+                                },
+                                onNext = {
+                                    haptics.tap()
+                                    onNext()
+                                }
                             )
                         }
                     }
@@ -450,6 +463,9 @@ fun ExpandingPlayer(
                             onToggleLyrics = { isLyricsMode = !isLyricsMode },
                             onOpenOutput = { showOutputDialog = true },
                             onOpenQueue = { showQueueSheet = true },
+                            lyricOffsetMs = lyricOffsetMs,
+                            onAdjustLyricOffset = onAdjustLyricOffset,
+                            onResetLyricOffset = onResetLyricOffset,
                             modifier = Modifier
                                 .navigationBarsPadding()
                                 .graphicsLayer {
@@ -470,7 +486,10 @@ fun ExpandingPlayer(
         AudioSpecsSheet(
             song = song,
             qualityInfo = audioQuality,
-            onDismiss = { showSpecsSheet = false }
+            onDismiss = { showSpecsSheet = false },
+            bitPerfectStatus = bitPerfectStatus,
+            outputRouteStatus = outputRouteStatus,
+            telemetry = telemetry
         )
     }
 

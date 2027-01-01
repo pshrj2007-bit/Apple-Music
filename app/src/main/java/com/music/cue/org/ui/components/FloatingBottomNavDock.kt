@@ -186,6 +186,7 @@ fun FloatingBottomNavDock(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                val haptics = com.music.cue.org.utils.rememberHapticsManager()
                 DockItems.forEach { item ->
                     val isSelected = selectedTab == item.tab
                     val tint by animateColorAsState(
@@ -201,7 +202,10 @@ fun FloatingBottomNavDock(
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
-                            ) { onTabSelected(item.tab) }
+                            ) {
+                                haptics.tap()
+                                onTabSelected(item.tab)
+                            }
                             .padding(horizontal = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center

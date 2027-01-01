@@ -30,6 +30,23 @@ import java.nio.ByteOrder
 import kotlin.math.roundToInt
 
 /**
+ * Live playback snapshot consumed on-demand by the Stats for Nerds sheet.
+ * Zero polling when the sheet is closed.
+ */
+data class PlaybackTelemetry(
+    val activeReplayGainDb: Double = 0.0,
+    val replayGainModeLabel: String = "Off",
+    val replayGainBypassReason: String? = null,
+    val channelBalanceBypassReason: String? = null,
+    val isVolumeFixed: Boolean = false,
+    val audioSessionId: Int = C.AUDIO_SESSION_ID_UNSET,
+    val bufferedDurationMs: Long = 0L,
+    val activeSampleRateHz: Int? = null,
+    val activeChannelCount: Int? = null,
+    val activeEncodingLabel: String? = null
+)
+
+/**
  * Shared in-process state bridge between PlaybackService and UI/ViewModel
  * for live audio engine status and route updates.
  */
@@ -40,12 +57,19 @@ object PlaybackEngineState {
     private val _outputRouteStatus = MutableStateFlow(OutputRouteStatus())
     val outputRouteStatus: StateFlow<OutputRouteStatus> = _outputRouteStatus.asStateFlow()
 
+    private val _telemetry = MutableStateFlow(PlaybackTelemetry())
+    val telemetry: StateFlow<PlaybackTelemetry> = _telemetry.asStateFlow()
+
     internal fun updateBitPerfect(status: BitPerfectStatus) {
         _bitPerfectStatus.value = status
     }
 
     internal fun updateOutputRoute(status: OutputRouteStatus) {
         _outputRouteStatus.value = status
+    }
+
+    internal fun updateTelemetry(telemetry: PlaybackTelemetry) {
+        _telemetry.value = telemetry
     }
 }
 
@@ -112,7 +136,8 @@ class PlaybackAudioController(
     context: Context,
     private val onPreferredDeviceChanged: (AudioDeviceInfo?) -> Unit,
     private val onBluetoothConnectedForAutoPlay: () -> Unit,
-    private val onRouteChanged: () -> Unit
+    private val onRouteChanged: () -> Unit,
+    private val onBaseVolumeChanged: (Float) -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -127,6 +152,15 @@ class PlaybackAudioController(
     private var lastDecodedFormat: Format? = null
     private var lastFloatFallbackNote: String? = null
     private var isBitPerfectActive: Boolean = false
+    private var trackReplayGainDb: Double? = null
+    private var trackReplayGainPeak: Double? = null
+    private var replayGainSourceLabel: String? = null
+    private var currentLinearAttenuation: Float = 1.0f
+    private var lastAppliedReplayGainDb: Double = 0.0
+    private var lastReplayGainModeLabel: String = "Off"
+    private var lastReplayGainBypassReason: String? = null
+    private val isVolumeFixed: Boolean
+        get() = runCatching { audioManager.isVolumeFixed }.getOrDefault(false)
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
@@ -172,6 +206,16 @@ class PlaybackAudioController(
 
     fun isBitPerfectCurrentlyActive(): Boolean = isBitPerfectActive
 
+    /** Linear gain in (0, 1] used to attenuate negative ReplayGain tracks via player.volume. */
+    fun baseVolumeScale(): Float = currentLinearAttenuation.coerceIn(0f, 1f)
+
+    fun updateTrackReplayGain(gainDb: Double?, peak: Double?, source: String?) {
+        trackReplayGainDb = gainDb
+        trackReplayGainPeak = peak
+        replayGainSourceLabel = source
+        applyEffects(activeSettings)
+    }
+
     fun updateDecodedFormat(format: Format?, floatFallbackNote: String? = null) {
         lastDecodedFormat = format
         lastFloatFallbackNote = floatFallbackNote
@@ -194,6 +238,34 @@ class PlaybackAudioController(
         activeSessionId = sessionId
         if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return
         applyEffects(activeSettings)
+    }
+
+    fun snapshotTelemetry(bufferedDurationMs: Long): PlaybackTelemetry {
+        val balanceBypassReason = when {
+            activeSettings.outputPrecision == OutputPrecision.FLOAT_32 -> "32-bit float output"
+            isBitPerfectActive -> "Bit-perfect USB DAC"
+            lastDecodedFormat != null && lastDecodedFormat?.channelCount != 2 -> "Non-stereo track"
+            else -> null
+        }
+        val encoding = when {
+            activeSettings.outputPrecision == OutputPrecision.FLOAT_32 && lastFloatFallbackNote == null -> "PCM 32-bit float"
+            lastDecodedFormat?.pcmEncoding == C.ENCODING_PCM_24BIT -> "PCM 24-bit"
+            lastDecodedFormat?.pcmEncoding == C.ENCODING_PCM_32BIT -> "PCM 32-bit"
+            lastDecodedFormat?.pcmEncoding == C.ENCODING_PCM_FLOAT -> "PCM 32-bit float"
+            else -> "PCM 16-bit"
+        }
+        return PlaybackTelemetry(
+            activeReplayGainDb = lastAppliedReplayGainDb,
+            replayGainModeLabel = lastReplayGainModeLabel,
+            replayGainBypassReason = lastReplayGainBypassReason,
+            channelBalanceBypassReason = balanceBypassReason,
+            isVolumeFixed = isVolumeFixed,
+            audioSessionId = activeSessionId,
+            bufferedDurationMs = bufferedDurationMs.coerceAtLeast(0L),
+            activeSampleRateHz = lastDecodedFormat?.sampleRate?.takeIf { it > 0 },
+            activeChannelCount = lastDecodedFormat?.channelCount?.takeIf { it > 0 },
+            activeEncodingLabel = encoding
+        )
     }
 
     private fun refreshRouteAndBitPerfect(settings: AppSettings) {
@@ -379,10 +451,13 @@ class PlaybackAudioController(
                     AudioFormat.ENCODING_PCM_FLOAT -> "32-bit float"
                     else -> "16-bit"
                 }
-                val volNote = if (settings.allowDacWithoutVolumeControl) {
-                    " · Fixed-volume DACs allowed"
-                } else {
-                    ""
+                val volNote = when {
+                    isVolumeFixed && settings.allowDacWithoutVolumeControl ->
+                        " · Fixed-volume output allowed (isVolumeFixed=true)"
+                    isVolumeFixed ->
+                        " · Fixed-volume output reported (isVolumeFixed=true)"
+                    else ->
+                        " · Variable volume (isVolumeFixed=false)"
                 }
                 PlaybackEngineState.updateBitPerfect(
                     BitPerfectStatus(
@@ -437,16 +512,63 @@ class PlaybackAudioController(
         val bypassAll = isBitPerfectActive || settings.outputPrecision == OutputPrecision.FLOAT_32
         val isSpeaker = PlaybackEngineState.outputRouteStatus.value.isSpeaker
 
-        // Loudness normalization (conservative +3 dB via LoudnessEnhancer)
+        // Loudness normalization / ReplayGain + R128:
+        //  - Negative gain (attenuation): linear 10^(gainDb/20) applied to player.volume (0..1)
+        //  - Positive gain (quiet tracks): capped safely against REPLAYGAIN_*_PEAK and +6.0 dB via LoudnessEnhancer
+        val rgBypassReason = when {
+            !settings.loudnessNormalization -> "Off in settings"
+            isBitPerfectActive -> "Bit-perfect USB DAC"
+            settings.outputPrecision == OutputPrecision.FLOAT_32 -> "32-bit float output"
+            settings.disableNormalizationOnSpeaker && isSpeaker -> "Disabled on phone speaker"
+            else -> null
+        }
+        lastReplayGainBypassReason = rgBypassReason
+
+        var nextLinearAttenuation = 1.0f
+        var boostMb = 0
+        if (rgBypassReason == null) {
+            val rawGainDb = trackReplayGainDb
+            if (rawGainDb != null) {
+                var clampedDb = rawGainDb.coerceIn(-24.0, 6.0)
+                if (clampedDb > 0.0) {
+                    val peak = trackReplayGainPeak
+                    if (peak != null && peak > 0.0) {
+                        val maxNoClipDb = -20.0 * kotlin.math.log10(peak)
+                        clampedDb = minOf(clampedDb, maxNoClipDb.coerceAtLeast(0.0)).coerceIn(0.0, 6.0)
+                    }
+                    boostMb = (clampedDb * 100.0).roundToInt().coerceIn(0, 600)
+                    nextLinearAttenuation = 1.0f
+                } else {
+                    nextLinearAttenuation = Math.pow(10.0, clampedDb / 20.0).toFloat().coerceIn(0.05f, 1.0f)
+                    boostMb = 0
+                }
+                lastAppliedReplayGainDb = clampedDb
+                lastReplayGainModeLabel = replayGainSourceLabel ?: "ReplayGain"
+            } else {
+                // Fallback when no ReplayGain/R128 tag is embedded in the file
+                lastAppliedReplayGainDb = 0.0
+                lastReplayGainModeLabel = "No tag (0.0 dB)"
+                nextLinearAttenuation = 1.0f
+                boostMb = 0
+            }
+        } else {
+            lastAppliedReplayGainDb = 0.0
+            lastReplayGainModeLabel = "Bypassed"
+            nextLinearAttenuation = 1.0f
+            boostMb = 0
+        }
+
+        if (nextLinearAttenuation != currentLinearAttenuation) {
+            currentLinearAttenuation = nextLinearAttenuation
+            onBaseVolumeChanged(currentLinearAttenuation)
+        }
+
         runCatching {
-            val shouldEnableNorm = settings.loudnessNormalization &&
-                !bypassAll &&
-                !(settings.disableNormalizationOnSpeaker && isSpeaker)
-            if (shouldEnableNorm) {
+            if (boostMb > 0) {
                 if (loudnessEnhancer == null) {
                     loudnessEnhancer = LoudnessEnhancer(activeSessionId)
                 }
-                loudnessEnhancer?.setTargetGain(300) // +3.0 dB in millibels
+                loudnessEnhancer?.setTargetGain(boostMb)
                 loudnessEnhancer?.enabled = true
             } else {
                 loudnessEnhancer?.enabled = false

@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -81,8 +82,11 @@ class PlaybackService : MediaSessionService() {
         else -> "STATE_$state"
     }
 
+    private val isDebuggableBuild: Boolean
+        get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
     private fun logSeekState(event: String, player: ExoPlayer?) {
-        if (player == null) return
+        if (!isDebuggableBuild || player == null) return
         val now = SystemClock.elapsedRealtime()
         val delta = if (lastSeekStartMs > 0L) "+${now - lastSeekStartMs}ms" else "n/a"
         val title = player.mediaMetadata.title?.toString().orEmpty()
@@ -102,6 +106,7 @@ class PlaybackService : MediaSessionService() {
             bufferSizeMs: Long,
             elapsedSinceLastFeedMs: Long
         ) {
+            if (!isDebuggableBuild) return
             Log.d(
                 SEEK_LOG_TAG,
                 "AUDIO_UNDERRUN t=${SystemClock.elapsedRealtime()} bufBytes=$bufferSize " +
@@ -112,7 +117,9 @@ class PlaybackService : MediaSessionService() {
 
     private val playerListener = object : Player.Listener {
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
-            Log.d(SEEK_LOG_TAG, "AUDIO_SESSION_CHANGED session=$audioSessionId")
+            if (isDebuggableBuild) {
+                Log.d(SEEK_LOG_TAG, "AUDIO_SESSION_CHANGED session=$audioSessionId")
+            }
             if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId > 0) {
                 audioController?.rebindEffects(audioSessionId)
             }
@@ -127,7 +134,7 @@ class PlaybackService : MediaSessionService() {
             if (isPlaying) {
                 userExplicitlyPaused = false
                 if (!isFadingVolume) {
-                    currentPlayer?.volume = 1f
+                    currentPlayer?.volume = baseVolumeScale()
                 }
                 if (lastSeekStartMs > 0L) {
                     lastSeekStartMs = 0L
@@ -156,10 +163,12 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onAudioAttributesChanged(audioAttributes: AudioAttributes) {
-            Log.d(
-                SEEK_LOG_TAG,
-                "AUDIO_ATTRS_CHANGED usage=${audioAttributes.usage} contentType=${audioAttributes.contentType}"
-            )
+            if (isDebuggableBuild) {
+                Log.d(
+                    SEEK_LOG_TAG,
+                    "AUDIO_ATTRS_CHANGED usage=${audioAttributes.usage} contentType=${audioAttributes.contentType}"
+                )
+            }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -182,7 +191,9 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            Log.w(SEEK_LOG_TAG, "onPlayerError code=${error.errorCodeName}", error)
+            if (isDebuggableBuild) {
+                Log.w(SEEK_LOG_TAG, "onPlayerError code=${error.errorCodeName}", error)
+            }
             // If 32-bit float AudioTrack init fails, gracefully fall back to 16-bit PCM.
             if (currentSettings.outputPrecision == OutputPrecision.FLOAT_32) {
                 val fallback = currentSettings.copy(outputPrecision = OutputPrecision.PCM_16)
@@ -235,6 +246,11 @@ class PlaybackService : MediaSessionService() {
                     currentSettings,
                     currentPlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
                 )
+            },
+            onBaseVolumeChanged = { scale ->
+                if (!isFadingVolume) {
+                    currentPlayer?.volume = scale.coerceIn(0f, 1f)
+                }
             }
         ).also { it.start() }
 
@@ -342,9 +358,27 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun baseVolumeScale(): Float =
+        (audioController?.baseVolumeScale() ?: 1f).coerceIn(0f, 1f)
+
+    fun updateTrackReplayGain(gainDb: Double?, peak: Double?, source: String?) {
+        audioController?.updateTrackReplayGain(gainDb, peak, source)
+        if (!isFadingVolume) {
+            currentPlayer?.volume = baseVolumeScale()
+        }
+    }
+
+    /** Refreshes live ExoPlayer telemetry snapshot on demand (called only when Stats sheet opens). */
+    fun publishTelemetry() {
+        val player = currentPlayer ?: return
+        val controller = audioController ?: return
+        val buffered = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
+        PlaybackEngineState.updateTelemetry(controller.snapshotTelemetry(buffered))
+    }
+
     /**
      * Handles pause with optional snappy volume fade-out (~1-2s).
-     * Never forces a long freeze; restores volume immediately on resume.
+     * Never forces a long freeze; restores ReplayGain base volume immediately on resume.
      */
     fun pauseWithOptionalFade() {
         val player = currentPlayer ?: return
@@ -367,7 +401,7 @@ class PlaybackService : MediaSessionService() {
                 delay(stepDelay)
             }
             player.pause()
-            player.volume = 1f
+            player.volume = baseVolumeScale()
             isFadingVolume = false
         }
     }
@@ -382,7 +416,7 @@ class PlaybackService : MediaSessionService() {
         fadeJob?.cancel()
         fadeJob = null
         isFadingVolume = false
-        currentPlayer?.volume = 1f
+        currentPlayer?.volume = baseVolumeScale()
     }
 
     private fun updateBalanceBypass() {
@@ -404,19 +438,20 @@ class PlaybackService : MediaSessionService() {
                 val dur = player.duration
                 val pos = player.currentPosition
                 val fadeMs = fadeSec * 1000L
+                val baseVol = baseVolumeScale()
                 val recentlySeeked = lastSeekStartMs > 0L || !allowTrackIntroFadeIn
                 if (dur > fadeMs * 2L && pos > 0L) {
                     val remaining = dur - pos
                     if (remaining in 1..fadeMs && player.hasNextMediaItem() && lastSeekStartMs == 0L) {
                         val frac = (remaining.toFloat() / fadeMs.toFloat()).coerceIn(0.08f, 1f)
                         if (!isFadingVolume) {
-                            player.volume = frac
+                            player.volume = (baseVol * frac).coerceIn(0f, 1f)
                         }
                     } else if (!recentlySeeked && pos < fadeMs && !isFadingVolume) {
                         val frac = (pos.toFloat() / fadeMs.toFloat()).coerceIn(0.15f, 1f)
-                        player.volume = frac
-                    } else if (!isFadingVolume && player.volume != 1f) {
-                        player.volume = 1f
+                        player.volume = (baseVol * frac).coerceIn(0f, 1f)
+                    } else if (!isFadingVolume && player.volume != baseVol) {
+                        player.volume = baseVol
                         if (pos >= fadeMs) {
                             allowTrackIntroFadeIn = false
                         }

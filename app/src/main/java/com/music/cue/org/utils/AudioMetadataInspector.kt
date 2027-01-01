@@ -39,6 +39,7 @@ object AudioMetadataInspector {
         var sampleRateHz: Int? = null
         var bitDepth: Int? = null
         var bitrateBps: Int? = null
+        var channelCount: Int? = null
 
         val extractor = MediaExtractor()
         try {
@@ -50,6 +51,7 @@ object AudioMetadataInspector {
                     mimeType = mime.lowercase()
                     sampleRateHz = format.safeInt(MediaFormat.KEY_SAMPLE_RATE)?.takeIf { it > 0 }
                     bitrateBps = format.safeInt(MediaFormat.KEY_BIT_RATE)?.takeIf { it > 0 }
+                    channelCount = format.safeInt(MediaFormat.KEY_CHANNEL_COUNT)?.takeIf { it > 0 }
                     bitDepth = extractBitDepth(format)
                     break
                 }
@@ -118,6 +120,13 @@ object AudioMetadataInspector {
             badgeLabel = "Standard"
         }
 
+        val rgTags = ReplayGainTagReader.read(context, uri, ext)
+        val shortPath = song.folderPath
+            .removePrefix("/storage/emulated/0/")
+            .removePrefix("/sdcard/")
+            .trim('/')
+            .takeIf { it.isNotBlank() }
+
         return AudioQualityInfo(
             tier = tier,
             badgeLabel = badgeLabel,
@@ -128,7 +137,14 @@ object AudioMetadataInspector {
             bitrateBps = bitrateBps,
             fileExtension = ext.uppercase(),
             sizeBytes = song.sizeBytes,
-            isLossless = isLossless
+            isLossless = isLossless,
+            channelCount = channelCount,
+            filePathSummary = shortPath,
+            replayGainTrackDb = rgTags.trackGainDb,
+            replayGainAlbumDb = rgTags.albumGainDb,
+            replayGainTrackPeak = rgTags.trackPeak,
+            r128TrackGainDb = rgTags.r128TrackGainDb,
+            replayGainSource = rgTags.source
         )
     }
 

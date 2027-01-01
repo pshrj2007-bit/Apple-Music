@@ -73,11 +73,17 @@ private val SheetContainerColor = Color(0xFF1A1A1E)
 fun AudioSpecsSheet(
     song: Song,
     qualityInfo: AudioQualityInfo?,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    bitPerfectStatus: com.music.cue.org.utils.BitPerfectStatus = com.music.cue.org.utils.BitPerfectStatus(),
+    outputRouteStatus: com.music.cue.org.utils.OutputRouteStatus = com.music.cue.org.utils.OutputRouteStatus(),
+    telemetry: com.music.cue.org.playback.PlaybackTelemetry = com.music.cue.org.playback.PlaybackTelemetry()
 ) {
+    LaunchedEffect(Unit) {
+        com.music.cue.org.playback.PlaybackService.instance?.publishTelemetry()
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = SheetContainerColor,
+        containerColor = SheetContainerColor.copy(alpha = 0.94f),
         contentColor = Color.White
     ) {
         Column(
@@ -95,10 +101,21 @@ fun AudioSpecsSheet(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = qualityInfo?.badgeLabel ?: "Audio Specs",
+                    text = "Stats for Nerds",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    color = Color.White,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = qualityInfo?.badgeLabel ?: if (song.isLossless) "Lossless" else "Standard",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppleBlueDock,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(AppleBlueDock.copy(alpha = 0.16f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }
             Spacer(modifier = Modifier.height(6.dp))
@@ -109,26 +126,77 @@ fun AudioSpecsSheet(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-            Spacer(modifier = Modifier.height(12.dp))
 
-            val sampleRateText = qualityInfo?.sampleRateHz?.let { hz ->
+            val sampleRateText = (qualityInfo?.sampleRateHz ?: telemetry.activeSampleRateHz)?.let { hz ->
                 val khz = hz / 1000.0
-                if (khz % 1.0 == 0.0) "${khz.toInt()} kHz" else String.format("%.1f kHz", khz)
+                if (khz % 1.0 == 0.0) "${khz.toInt()} kHz" else String.format(java.util.Locale.US, "%.1f kHz", khz)
             } ?: "Unknown"
             val bitDepthText = qualityInfo?.bitDepth?.let { "$it-bit" } ?: "Not exposed"
             val bitrateText = qualityInfo?.bitrateBps?.let { "${(it + 500) / 1000} kbps" } ?: "Unknown"
+            val channelsVal = qualityInfo?.channelCount ?: telemetry.activeChannelCount
+            val channelsText = when (channelsVal) {
+                1 -> "Mono (1 ch)"
+                2 -> "Stereo (2 ch)"
+                null -> "Unknown"
+                else -> "$channelsVal ch"
+            }
+            val rgTagDb = qualityInfo?.effectiveReplayGainDb()
+            val rgTagText = rgTagDb?.let {
+                val src = qualityInfo.replayGainSource?.let { s -> " ($s)" }.orEmpty()
+                String.format(java.util.Locale.US, "%+.2f dB%s", it, src)
+            } ?: "None"
+            val activeRgText = if (telemetry.replayGainBypassReason != null) {
+                "Bypassed (${telemetry.replayGainBypassReason})"
+            } else {
+                String.format(java.util.Locale.US, "%+.2f dB", telemetry.activeReplayGainDb)
+            }
 
-            SpecRow("Codec", qualityInfo?.codecLabel ?: song.fileExtension.uppercase().ifBlank { "Unknown" })
-            SpecRow("MIME Type", qualityInfo?.mimeType ?: "Unknown")
+            Spacer(modifier = Modifier.height(10.dp))
+            SectionHeader("FILE INFO")
+            SpecRow("Codec", "${qualityInfo?.codecLabel ?: song.fileExtension.uppercase().ifBlank { "Unknown" }} · ${qualityInfo?.fileExtension?.ifBlank { song.fileExtension.uppercase() } ?: "?"}")
             SpecRow("Sample Rate", sampleRateText)
             SpecRow("Bit Depth", bitDepthText)
             SpecRow("Bitrate", bitrateText)
-            SpecRow("Format", qualityInfo?.fileExtension?.ifBlank { song.fileExtension.uppercase() } ?: "Unknown")
+            SpecRow("Channels", channelsText)
             SpecRow("File Size", formatFileSize(qualityInfo?.sizeBytes ?: song.sizeBytes))
+            qualityInfo?.filePathSummary?.let { path ->
+                SpecRow("Path", path)
+            }
+            SpecRow("Track Tag Gain", rgTagText)
+
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+            Spacer(modifier = Modifier.height(10.dp))
+            SectionHeader("PLAYBACK & OUTPUT")
+            SpecRow("Output Route", outputRouteStatus.activeDeviceName)
+            SpecRow("Fixed Volume", if (telemetry.isVolumeFixed) "Yes (isVolumeFixed=true)" else "No (isVolumeFixed=false)")
+            SpecRow("Output Encoding", telemetry.activeEncodingLabel ?: outputRouteStatus.encodingLabel)
+            SpecRow("Bit-Perfect Mixer", if (bitPerfectStatus.active) "Active (${bitPerfectStatus.formatLabel ?: "direct"})" else "Bypassed")
+            if (!bitPerfectStatus.active) {
+                SpecRow("Mixer Reason", bitPerfectStatus.title)
+            }
+            SpecRow("ReplayGain Active", activeRgText)
+            telemetry.channelBalanceBypassReason?.let { reason ->
+                SpecRow("L/R Balance", "Bypassed ($reason)")
+            }
+            val sessionLabel = if (telemetry.audioSessionId > 0) "#${telemetry.audioSessionId}" else "Unset"
+            SpecRow("Buffer / Session", "${telemetry.bufferedDurationMs} ms · $sessionLabel")
         }
     }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        text = title,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.8.sp,
+        color = AppleBlueDock.copy(alpha = 0.90f),
+        modifier = Modifier.padding(bottom = 4.dp)
+    )
 }
 
 @Composable
@@ -136,11 +204,24 @@ private fun SpecRow(label: String, value: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 7.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
+            .padding(vertical = 5.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = label, color = Color.White.copy(alpha = 0.62f), fontSize = 14.sp)
-        Text(text = value, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(
+            text = label,
+            color = Color.White.copy(alpha = 0.62f),
+            fontSize = 13.sp,
+            modifier = Modifier.padding(end = 12.dp)
+        )
+        Text(
+            text = value,
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
