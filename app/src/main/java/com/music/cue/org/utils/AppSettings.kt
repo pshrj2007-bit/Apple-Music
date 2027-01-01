@@ -35,6 +35,17 @@ enum class PlayerTheme(val key: String, val label: String) {
     }
 }
 
+enum class HomeSectionId(val key: String, val label: String) {
+    SPEED_DIAL("speed_dial", "Listen Again"),
+    TOP_PICKS("top_picks", "Top Picks for You"),
+    RECENT("recent", "Recently Played");
+
+    companion object {
+        fun fromKey(key: String?): HomeSectionId? =
+            entries.firstOrNull { it.key == key }
+    }
+}
+
 val EqBandLabels: List<String> = listOf("60", "150", "400", "1k", "2.4k", "6k", "15k")
 val EqBandCenterFreqHz: List<Float> = listOf(60f, 150f, 400f, 1000f, 2400f, 6000f, 15000f)
 
@@ -73,7 +84,10 @@ data class AppSettings(
     val showTotalDuration: Boolean = false,
     val playerTheme: PlayerTheme = PlayerTheme.DEFAULT,
     val hideLyricsPreview: Boolean = false,
-    val blurUnfocusedLyrics: Boolean = true
+    val blurUnfocusedLyrics: Boolean = true,
+    // Home customization (Phase A)
+    val homeSectionOrder: List<HomeSectionId> = HomeSectionId.entries,
+    val hiddenHomeSections: Set<HomeSectionId> = emptySet()
 )
 
 @Immutable

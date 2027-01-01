@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -57,7 +59,8 @@ fun SearchScreen(
     onQueryChange: (String) -> Unit,
     onSongClick: (Song, List<Song>, String) -> Unit,
     onOpenGroup: (HomeTab, String, String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val musicIconPainter = rememberVectorPainter(Icons.Default.MusicNote)
     val personIconPainter = rememberVectorPainter(Icons.Default.Person)
@@ -181,6 +184,7 @@ fun SearchScreen(
             }
             else -> {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding)
                 ) {

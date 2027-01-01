@@ -143,10 +143,28 @@ class MainActivity : ComponentActivity() {
                         val currentAudioQuality by homeScreenViewModel.currentAudioQuality.collectAsState()
                         val currentLyrics by homeScreenViewModel.currentLyrics.collectAsState()
                         val currentLyricOffsetMs by homeScreenViewModel.currentLyricOffsetMs.collectAsState()
+                        val isRefreshing by homeScreenViewModel.isRefreshing.collectAsState()
                         val bitPerfectStatus by PlaybackEngineState.bitPerfectStatus.collectAsState()
                         val outputRouteStatus by PlaybackEngineState.outputRouteStatus.collectAsState()
                         val telemetry by PlaybackEngineState.telemetry.collectAsState()
                         var showSettings by remember { mutableStateOf(false) }
+
+                        val homeListState = remember { androidx.compose.foundation.lazy.LazyListState() }
+                        val newListState = remember { androidx.compose.foundation.lazy.LazyListState() }
+                        val playlistsHubListState = remember { androidx.compose.foundation.lazy.LazyListState() }
+                        val searchListState = remember { androidx.compose.foundation.lazy.LazyListState() }
+
+                        LaunchedEffect(homeScreenViewModel) {
+                            homeScreenViewModel.scrollToTopEvents.collect { tab ->
+                                when (tab) {
+                                    MainTab.Home -> homeListState.animateScrollToItem(0)
+                                    MainTab.New -> newListState.animateScrollToItem(0)
+                                    MainTab.Playlists -> playlistsHubListState.animateScrollToItem(0)
+                                    MainTab.Search -> searchListState.animateScrollToItem(0)
+                                    MainTab.Library -> Unit // Handled inside HomeScreen (supports List & Grid states)
+                                }
+                            }
+                        }
 
                         val rootView = androidx.compose.ui.platform.LocalView.current
                         LaunchedEffect(rootView) {
@@ -217,6 +235,8 @@ class MainActivity : ComponentActivity() {
                                     sortOrder = sortOrder,
                                     themeMode = themeMode,
                                     bottomPadding = sharedBottomPadding,
+                                    isRefreshing = isRefreshing,
+                                    listState = homeListState,
                                     onSongClick = { song, queue, source ->
                                         homeScreenViewModel.onSongSelected(song, queue, source)
                                     },
@@ -228,7 +248,7 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onSelectSortOrder = { homeScreenViewModel.setSortOrder(it) },
                                     onSelectThemeMode = { homeScreenViewModel.setThemeMode(it) },
-                                    onRescanLibrary = { homeScreenViewModel.refreshSongs() },
+                                    onRescanLibrary = { homeScreenViewModel.refreshSongs(showIndicator = true) },
                                     onOpenSettings = { showSettings = true }
                                 )
 
@@ -238,6 +258,7 @@ class MainActivity : ComponentActivity() {
                                     selectedSongId = selectedSong?.id,
                                     isPlaying = isPlaying,
                                     bottomPadding = sharedBottomPadding,
+                                    listState = newListState,
                                     onSongClick = { song, queue, source ->
                                         homeScreenViewModel.onSongSelected(song, queue, source)
                                     },
@@ -251,6 +272,7 @@ class MainActivity : ComponentActivity() {
                                     favoriteIds = favoriteIds,
                                     playlists = playlistsTab,
                                     bottomPadding = sharedBottomPadding,
+                                    listState = playlistsHubListState,
                                     onShuffleMix = { songs, source ->
                                         homeScreenViewModel.playShuffled(songs, source)
                                     },
@@ -262,6 +284,9 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onDeletePlaylist = { name ->
                                         homeScreenViewModel.deletePlaylist(name)
+                                    },
+                                    onTogglePinPlaylist = { name ->
+                                        homeScreenViewModel.togglePinPlaylist(name)
                                     }
                                 )
 
@@ -281,6 +306,7 @@ class MainActivity : ComponentActivity() {
                                     selectedSongId = selectedSong?.id,
                                     isPlaying = isPlaying,
                                     bottomPadding = sharedBottomPadding,
+                                    listState = searchListState,
                                     onQueryChange = { homeScreenViewModel.updateSearchQuery(it) },
                                     onSongClick = { song, queue, source ->
                                         homeScreenViewModel.onSongSelected(song, queue, source)

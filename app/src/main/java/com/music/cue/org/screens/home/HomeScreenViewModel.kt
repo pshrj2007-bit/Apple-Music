@@ -24,8 +24,11 @@ import com.music.cue.org.utils.UserPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
@@ -65,7 +68,9 @@ data class GroupedItem(
     val songCount: Int,
     val artworkUri: String? = null,
     val key: String = name,
-    val subtitle: String = ""
+    val subtitle: String = "",
+    val isPinned: Boolean = false,
+    val year: Int = 0
 )
 
 class HomeScreenViewModel(
@@ -74,6 +79,12 @@ class HomeScreenViewModel(
 ) : ViewModel() {
     private val _allSongs = MutableStateFlow<List<Song>>(emptyList())
     val allSongs: StateFlow<List<Song>> = _allSongs.asStateFlow()
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    private val _scrollToTopEvents = MutableSharedFlow<MainTab>(extraBufferCapacity = 1)
+    val scrollToTopEvents: SharedFlow<MainTab> = _scrollToTopEvents.asSharedFlow()
 
     private var rawSongsTab: List<Song> = emptyList()
     private var rawArtistsTab: List<GroupedItem> = emptyList()
@@ -119,6 +130,9 @@ class HomeScreenViewModel(
 
     private val _favoriteIds = MutableStateFlow<Set<Long>>(userPrefs.getFavoriteIds())
     val favoriteIds: StateFlow<Set<Long>> = _favoriteIds.asStateFlow()
+
+    private val _pinnedPlaylists = MutableStateFlow<Set<String>>(userPrefs.getPinnedPlaylists())
+    val pinnedPlaylists: StateFlow<Set<String>> = _pinnedPlaylists.asStateFlow()
 
     private val _playlists = MutableStateFlow<Map<String, List<Long>>>(emptyMap())
     val playlists: StateFlow<Map<String, List<Long>>> = _playlists.asStateFlow()
@@ -313,6 +327,10 @@ class HomeScreenViewModel(
     }
 
     fun onMainTabSelected(tab: MainTab) {
+        if (tab == _selectedMainTab.value) {
+            _scrollToTopEvents.tryEmit(tab)
+            return
+        }
         if (tab != MainTab.Library) {
             clearSelection()
         }
@@ -411,78 +429,134 @@ class HomeScreenViewModel(
         return true
     }
 
-    fun refreshSongs() {
+    fun togglePinPlaylist(name: String) {
+        _pinnedPlaylists.value = userPrefs.togglePinPlaylist(name)
+        loadPlaylists()
+    }
+
+    fun removeSongFromPlaylist(playlistName: String, songId: Long) {
+        if (userPrefs.removeSongFromPlaylist(playlistName, songId)) {
+            loadPlaylists()
+            if (_selectedTab.value == HomeTab.Playlists && selectedGroupKey == playlistName) {
+                updateDisplay()
+            }
+        }
+    }
+
+    fun addToQueue(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        val controller = mediaController
+        val existingQueue = _playbackQueue.value
+        val updatedQueue = existingQueue + songs
+        _playbackQueue.value = updatedQueue
+        if (controller != null) {
+            val mediaItems = songs.map { s -> buildMediaItem(s) }
+            if (controller.mediaItemCount == 0) {
+                val first = songs.first()
+                _selectedSong.value = first
+                _playbackSourceLabel.value = "Queue"
+                userPrefs.saveLastSongId(first.id)
+                recordRecentlyPlayed(first.id)
+                inspectTrackAsync(first)
+                controller.setMediaItems(mediaItems, 0, 0L)
+                controller.prepare()
+            } else {
+                controller.addMediaItems(mediaItems)
+            }
+        }
+    }
+
+    fun refreshSongs(showIndicator: Boolean = false) {
         viewModelScope.launch {
-            val rawSongs = withContext(Dispatchers.IO) {
-                repository.fetchSongs()
+            if (showIndicator) {
+                _isRefreshing.value = true
             }
-            val allSongs = rawSongs.map { song ->
-                val cachedAlac = alacCache[song.id]
-                if (cachedAlac == true && !song.isLossless) song.copy(isLossless = true) else song
-            }
-            _allSongs.value = allSongs
+            val startMs = if (showIndicator) System.currentTimeMillis() else 0L
+            try {
+                val rawSongs = withContext(Dispatchers.IO) {
+                    repository.fetchSongs()
+                }
+                val allSongs = rawSongs.map { song ->
+                    val cachedAlac = alacCache[song.id]
+                    if (cachedAlac == true && !song.isLossless) song.copy(isLossless = true) else song
+                }
+                _allSongs.value = allSongs
 
-            val order = _sortOrder.value
-            withContext(Dispatchers.Default) {
-                val songsSorted = sortSongs(allSongs, order)
-                val recentlyAdded = allSongs.sortedByDescending { it.dateAdded }
-                val artists = allSongs.groupBy { it.artist }.map {
-                    GroupedItem(it.key, it.value.size, it.value.firstOrNull()?.albumArtUri)
-                }.sortedBy { it.name.lowercase() }
-                val albums = allSongs.groupBy { it.album }.map {
-                    GroupedItem(
-                        name = it.key,
-                        songCount = it.value.size,
-                        artworkUri = it.value.firstOrNull()?.albumArtUri,
-                        subtitle = it.value.firstOrNull()?.artist.orEmpty()
-                    )
-                }.sortedBy { it.name.lowercase() }
-                val folders = allSongs.groupBy { it.folderPath }.map { (path, groupSongs) ->
-                    val name = groupSongs.firstOrNull()?.folderName ?: "Unknown"
-                    val relativeSubtitle = formatRelativeFolderPath(path)
-                    GroupedItem(
-                        name = name,
-                        songCount = groupSongs.size,
-                        artworkUri = groupSongs.firstOrNull()?.albumArtUri,
-                        key = path,
-                        subtitle = relativeSubtitle
-                    )
-                }.sortedWith(compareBy({ it.name.lowercase() }, { it.subtitle.lowercase() }))
+                val order = _sortOrder.value
+                withContext(Dispatchers.Default) {
+                    val songsSorted = sortSongs(allSongs, order)
+                    val recentlyAdded = allSongs.sortedByDescending { it.dateAdded }
+                    val artists = allSongs.groupBy { it.artist }.map {
+                        GroupedItem(it.key, it.value.size, it.value.firstOrNull()?.albumArtUri)
+                    }.sortedBy { it.name.lowercase() }
+                    val albums = allSongs.groupBy { it.album }.map { (_, groupSongs) ->
+                        val first = groupSongs.firstOrNull()
+                        val albumYear = groupSongs.maxOfOrNull { it.year } ?: 0
+                        val artistLabel = first?.albumArtist?.takeIf { it.isNotBlank() }
+                            ?: first?.artist.orEmpty()
+                        GroupedItem(
+                            name = first?.album.orEmpty(),
+                            songCount = groupSongs.size,
+                            artworkUri = first?.albumArtUri,
+                            subtitle = artistLabel,
+                            year = albumYear
+                        )
+                    }.sortedBy { it.name.lowercase() }
+                    val folders = allSongs.groupBy { it.folderPath }.map { (path, groupSongs) ->
+                        val name = groupSongs.firstOrNull()?.folderName ?: "Unknown"
+                        val relativeSubtitle = formatRelativeFolderPath(path)
+                        GroupedItem(
+                            name = name,
+                            songCount = groupSongs.size,
+                            artworkUri = groupSongs.firstOrNull()?.albumArtUri,
+                            key = path,
+                            subtitle = relativeSubtitle
+                        )
+                    }.sortedWith(compareBy({ it.name.lowercase() }, { it.subtitle.lowercase() }))
 
-                rawSongsTab = songsSorted
-                rawArtistsTab = artists
-                rawAlbumsTab = albums
-                rawFoldersTab = folders
-                _recentlyAddedSongs.value = recentlyAdded
-            }
+                    rawSongsTab = songsSorted
+                    rawArtistsTab = artists
+                    rawAlbumsTab = albums
+                    rawFoldersTab = folders
+                    _recentlyAddedSongs.value = recentlyAdded
+                }
 
-            updateRecentlyPlayed(allSongs)
-            loadPlaylists(allSongs)
-            applySearchFilters()
-            detectAlacTracksAsync(allSongs)
+                updateRecentlyPlayed(allSongs)
+                loadPlaylists(allSongs)
+                applySearchFilters()
+                detectAlacTracksAsync(allSongs)
 
-            val lastId = userPrefs.getLastSongId()
-            if (lastId != -1L && _selectedSong.value == null) {
-                val lastSong = allSongs.find { it.id == lastId }
-                if (lastSong != null) {
-                    _selectedSong.value = lastSong
-                    _playbackQueue.value = rawSongsTab
-                    _duration.value = lastSong.durationMs
-                    val lastPos = userPrefs.getLastPosition()
-                    _currentPosition.value = lastPos
-                    inspectTrackAsync(lastSong)
+                val lastId = userPrefs.getLastSongId()
+                if (lastId != -1L && _selectedSong.value == null) {
+                    val lastSong = allSongs.find { it.id == lastId }
+                    if (lastSong != null) {
+                        _selectedSong.value = lastSong
+                        _playbackQueue.value = rawSongsTab
+                        _duration.value = lastSong.durationMs
+                        val lastPos = userPrefs.getLastPosition()
+                        _currentPosition.value = lastPos
+                        inspectTrackAsync(lastSong)
 
-                    val mediaItems = rawSongsTab.map { s -> buildMediaItem(s) }
-                    val startIndex = rawSongsTab.indexOfFirst { it.id == lastSong.id }.coerceAtLeast(0)
+                        val mediaItems = rawSongsTab.map { s -> buildMediaItem(s) }
+                        val startIndex = rawSongsTab.indexOfFirst { it.id == lastSong.id }.coerceAtLeast(0)
 
-                    mediaController?.let { controller ->
-                        controller.setMediaItems(mediaItems, startIndex, lastPos)
-                        controller.prepare()
+                        mediaController?.let { controller ->
+                            controller.setMediaItems(mediaItems, startIndex, lastPos)
+                            controller.prepare()
+                        }
                     }
                 }
-            }
 
-            updateDisplay()
+                updateDisplay()
+            } finally {
+                if (showIndicator) {
+                    val elapsed = System.currentTimeMillis() - startMs
+                    if (elapsed < 350L) {
+                        delay(350L - elapsed)
+                    }
+                    _isRefreshing.value = false
+                }
+            }
         }
     }
 
@@ -617,7 +691,9 @@ class HomeScreenViewModel(
 
     private fun loadPlaylists(songs: List<Song> = _allSongs.value) {
         val stored = userPrefs.getPlaylists()
+        val pinned = userPrefs.getPinnedPlaylists()
         _playlists.value = stored
+        _pinnedPlaylists.value = pinned
         val songMap = songs.associateBy { it.id }
         rawPlaylistsTab = stored.entries.map { (name, ids) ->
             val existingSongs = ids.mapNotNull { songMap[it] }
@@ -625,9 +701,10 @@ class HomeScreenViewModel(
                 name = name,
                 songCount = existingSongs.size,
                 artworkUri = existingSongs.firstOrNull()?.albumArtUri,
-                key = name
+                key = name,
+                isPinned = name in pinned
             )
-        }.sortedBy { it.name.lowercase() }
+        }.sortedWith(compareByDescending<GroupedItem> { it.isPinned }.thenBy { it.name.lowercase() })
         applySearchFilters()
     }
 

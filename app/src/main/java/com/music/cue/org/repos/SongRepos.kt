@@ -25,8 +25,13 @@ class SongRepos(private val context: Context) {
             add(MediaStore.Audio.Media.DISPLAY_NAME)
             add(MediaStore.Audio.Media.DATE_ADDED)
             add(MediaStore.Audio.Media.SIZE)
+            add(MediaStore.Audio.Media.YEAR)
+            add(MediaStore.Audio.Media.TRACK)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 add(MediaStore.Audio.Media.RELATIVE_PATH)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                add(MediaStore.Audio.Media.ALBUM_ARTIST)
             }
         }.toTypedArray()
 
@@ -47,8 +52,15 @@ class SongRepos(private val context: Context) {
             val displayNameColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
             val dateAddedColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
             val sizeColumn = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
+            val yearColumn = cursor.getColumnIndex(MediaStore.Audio.Media.YEAR)
+            val trackColumn = cursor.getColumnIndex(MediaStore.Audio.Media.TRACK)
             val relativePathColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+            } else {
+                -1
+            }
+            val albumArtistColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST)
             } else {
                 -1
             }
@@ -64,7 +76,17 @@ class SongRepos(private val context: Context) {
                 val displayName = if (displayNameColumn >= 0) cursor.getString(displayNameColumn) else null
                 val dateAdded = if (dateAddedColumn >= 0) cursor.getLong(dateAddedColumn) else 0L
                 val sizeBytes = if (sizeColumn >= 0) cursor.getLong(sizeColumn) else 0L
+                val rawYear = if (yearColumn >= 0) cursor.getInt(yearColumn) else 0
+                val year = if (rawYear > 0) rawYear else 0
+                val rawTrack = if (trackColumn >= 0) cursor.getInt(trackColumn) else 0
+                val trackNumber = if (rawTrack > 0) rawTrack % 1000 else 0
+                val discNumber = if (rawTrack >= 1000) rawTrack / 1000 else 0
                 val relativePath = if (relativePathColumn >= 0) cursor.getString(relativePathColumn) else null
+                val albumArtist = if (albumArtistColumn >= 0) {
+                    cursor.getString(albumArtistColumn).orEmpty().trim()
+                } else {
+                    ""
+                }
 
                 val rawFolderPath = if (!data.isNullOrBlank()) {
                     File(data).parent?.trimEnd('/') ?: ""
@@ -99,7 +121,11 @@ class SongRepos(private val context: Context) {
                         isLossless = isLossless,
                         filePath = data.orEmpty(),
                         dateAdded = dateAdded,
-                        sizeBytes = sizeBytes
+                        sizeBytes = sizeBytes,
+                        albumArtist = albumArtist,
+                        year = year,
+                        trackNumber = trackNumber,
+                        discNumber = discNumber
                     )
                 )
             }

@@ -5,12 +5,24 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +43,7 @@ import coil.request.ImageRequest
 import com.music.cue.org.data.Song
 import com.music.cue.org.lottie.NowPlayingAnimation
 import com.music.cue.org.ui.theme.BluePrimary
+import com.music.cue.org.utils.rememberHapticsManager
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -43,10 +56,14 @@ fun SongListItem(
     isSelected: Boolean = false,
     showDivider: Boolean = true,
     onLongClick: (() -> Unit)? = null,
+    onAddToQueue: (() -> Unit)? = null,
+    onRemoveFromPlaylist: (() -> Unit)? = null,
+    onViewArtist: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val haptics = rememberHapticsManager()
     val thumbPx = with(density) { 48.dp.roundToPx() }
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val dividerColor = if (isDark) {
@@ -54,6 +71,8 @@ fun SongListItem(
     } else {
         Color.Black.copy(alpha = 0.10f)
     }
+    var showMenu by remember { mutableStateOf(false) }
+    val hasMenuActions = onAddToQueue != null || onRemoveFromPlaylist != null || onViewArtist != null
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -124,8 +143,9 @@ fun SongListItem(
                         SqBadge()
                     }
                 }
+                val subtitle = if (song.year > 0) "${song.artist} • ${song.year}" else song.artist
                 Text(
-                    text = song.artist,
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (isPlaying) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -135,6 +155,63 @@ fun SongListItem(
 
             if (isPlaying && !isSelectionMode) {
                 NowPlayingAnimation()
+            }
+
+            if (!isSelectionMode && hasMenuActions) {
+                Box {
+                    IconButton(
+                        onClick = {
+                            haptics.tap()
+                            showMenu = true
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Song options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false }
+                    ) {
+                        if (onAddToQueue != null) {
+                            DropdownMenuItem(
+                                text = { Text("Add to Queue") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
+                                onClick = {
+                                    haptics.tap()
+                                    showMenu = false
+                                    onAddToQueue()
+                                }
+                            )
+                        }
+                        if (onViewArtist != null) {
+                            DropdownMenuItem(
+                                text = { Text("View Artist") },
+                                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                                onClick = {
+                                    haptics.tap()
+                                    showMenu = false
+                                    onViewArtist()
+                                }
+                            )
+                        }
+                        if (onRemoveFromPlaylist != null) {
+                            DropdownMenuItem(
+                                text = { Text("Remove from Playlist") },
+                                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                                onClick = {
+                                    haptics.tap()
+                                    showMenu = false
+                                    onRemoveFromPlaylist()
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
 

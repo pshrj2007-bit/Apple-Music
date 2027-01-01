@@ -54,6 +54,11 @@ class UserPrefs(context: Context) {
         private const val KEY_PLAYER_THEME = "r6_player_theme"
         private const val KEY_HIDE_LYRICS_PREVIEW = "r6_hide_lyrics_preview"
         private const val KEY_BLUR_UNFOCUSED_LYRICS = "r6_blur_unfocused_lyrics"
+
+        // Round 8 Phase A isolated keys
+        private const val KEY_PINNED_PLAYLISTS = "r8_pinned_playlists"
+        private const val KEY_HOME_SECTION_ORDER = "r8_home_section_order"
+        private const val KEY_HIDDEN_HOME_SECTIONS = "r8_hidden_home_sections"
     }
 
     fun saveLastSongId(id: Long) {
@@ -176,11 +181,55 @@ class UserPrefs(context: Context) {
         return true
     }
 
+    fun removeSongFromPlaylist(name: String, songId: Long): Boolean {
+        val playlists = getPlaylists().toMutableMap()
+        val existing = playlists[name]?.toMutableList() ?: return false
+        if (!existing.remove(songId)) return false
+        playlists[name] = existing
+        savePlaylists(playlists)
+        return true
+    }
+
+    fun renamePlaylist(oldName: String, newName: String): Boolean {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty() || trimmed == oldName) return false
+        val playlists = getPlaylists().toMutableMap()
+        val songs = playlists[oldName] ?: return false
+        if (playlists.containsKey(trimmed)) return false
+        playlists.remove(oldName)
+        playlists[trimmed] = songs
+        savePlaylists(playlists)
+        val pinned = getPinnedPlaylists().toMutableSet()
+        if (pinned.remove(oldName)) {
+            pinned.add(trimmed)
+            prefs.edit { putStringSet(KEY_PINNED_PLAYLISTS, pinned) }
+        }
+        return true
+    }
+
     fun deletePlaylist(name: String) {
         val playlists = getPlaylists().toMutableMap()
         if (playlists.remove(name) != null) {
             savePlaylists(playlists)
         }
+        val pinned = getPinnedPlaylists().toMutableSet()
+        if (pinned.remove(name)) {
+            prefs.edit { putStringSet(KEY_PINNED_PLAYLISTS, pinned) }
+        }
+    }
+
+    fun getPinnedPlaylists(): Set<String> {
+        val raw = prefs.getStringSet(KEY_PINNED_PLAYLISTS, null) ?: return emptySet()
+        return raw.toSet()
+    }
+
+    fun togglePinPlaylist(name: String): Set<String> {
+        val updated = getPinnedPlaylists().toMutableSet()
+        if (!updated.add(name)) {
+            updated.remove(name)
+        }
+        prefs.edit { putStringSet(KEY_PINNED_PLAYLISTS, updated) }
+        return updated.toSet()
     }
 
     private fun savePlaylists(playlists: Map<String, List<Long>>) {
@@ -237,13 +286,32 @@ class UserPrefs(context: Context) {
             showTotalDuration = prefs.getBoolean(KEY_SHOW_TOTAL_DURATION, false),
             playerTheme = PlayerTheme.fromKey(prefs.getString(KEY_PLAYER_THEME, null)),
             hideLyricsPreview = prefs.getBoolean(KEY_HIDE_LYRICS_PREVIEW, false),
-            blurUnfocusedLyrics = prefs.getBoolean(KEY_BLUR_UNFOCUSED_LYRICS, true)
+            blurUnfocusedLyrics = prefs.getBoolean(KEY_BLUR_UNFOCUSED_LYRICS, true),
+            homeSectionOrder = parseHomeSectionOrder(prefs.getString(KEY_HOME_SECTION_ORDER, null)),
+            hiddenHomeSections = parseHiddenHomeSections(prefs.getStringSet(KEY_HIDDEN_HOME_SECTIONS, null))
         )
+    }
+
+    private fun parseHomeSectionOrder(raw: String?): List<HomeSectionId> {
+        val parsed = raw?.split(',')
+            ?.mapNotNull { HomeSectionId.fromKey(it.trim()) }
+            ?.distinct()
+            .orEmpty()
+        val missing = HomeSectionId.entries.filter { it !in parsed }
+        return parsed + missing
+    }
+
+    private fun parseHiddenHomeSections(raw: Set<String>?): Set<HomeSectionId> {
+        if (raw == null) return emptySet()
+        return raw.toSet().mapNotNull { HomeSectionId.fromKey(it) }.toSet()
     }
 
     fun saveAppSettings(s: AppSettings) {
         val bandsArr = JSONArray()
         s.eqBandsDb.take(7).forEach { bandsArr.put(it.coerceIn(-12f, 12f).toDouble()) }
+        val normalizedOrder = (s.homeSectionOrder.distinct() + HomeSectionId.entries.filter { it !in s.homeSectionOrder })
+            .joinToString(",") { it.key }
+        val hiddenKeys = s.hiddenHomeSections.map { it.key }.toMutableSet()
         prefs.edit {
             putString(KEY_OUTPUT_PRECISION, s.outputPrecision.key)
             putBoolean(KEY_PREFER_USB_DAC, s.preferUsbDac)
@@ -277,6 +345,8 @@ class UserPrefs(context: Context) {
             putString(KEY_PLAYER_THEME, s.playerTheme.key)
             putBoolean(KEY_HIDE_LYRICS_PREVIEW, s.hideLyricsPreview)
             putBoolean(KEY_BLUR_UNFOCUSED_LYRICS, s.blurUnfocusedLyrics)
+            putString(KEY_HOME_SECTION_ORDER, normalizedOrder)
+            putStringSet(KEY_HIDDEN_HOME_SECTIONS, hiddenKeys)
         }
     }
 
