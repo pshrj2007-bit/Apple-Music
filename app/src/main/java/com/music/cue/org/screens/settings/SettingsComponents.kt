@@ -196,11 +196,16 @@ internal fun SettingsToggleRow(
     subtitle: String? = null,
     enabled: Boolean = true
 ) {
+    val haptics = com.music.cue.org.utils.rememberHapticsManager()
+    val handleToggle: (Boolean) -> Unit = { newVal ->
+        haptics.toggle(newVal)
+        onCheckedChange(newVal)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.52f)
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { handleToggle(!checked) }
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -224,7 +229,7 @@ internal fun SettingsToggleRow(
         IosCapsuleSwitch(
             checked = checked,
             enabled = enabled,
-            onCheckedChange = onCheckedChange
+            onCheckedChange = handleToggle
         )
     }
 }

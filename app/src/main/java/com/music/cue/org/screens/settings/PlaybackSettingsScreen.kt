@@ -199,12 +199,49 @@ fun PlaybackSettingsScreen(
                 SettingsInsetDivider()
                 SettingsToggleRow(
                     title = "Fade out before pausing",
-                    subtitle = "Smooth ~${settings.fadeOutDurationMs / 1000f}s ramp-down on manual pause",
+                    subtitle = "Smooth ~${String.format(java.util.Locale.US, "%.1f", settings.fadeOutDurationMs / 1000f)}s ramp-down on manual pause",
                     checked = settings.fadeOutBeforePause,
                     onCheckedChange = { enabled ->
                         onUpdateSettings { it.copy(fadeOutBeforePause = enabled) }
                     }
                 )
+                if (settings.fadeOutBeforePause) {
+                    val haptics = com.music.cue.org.utils.rememberHapticsManager()
+                    SettingsInsetDivider()
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Fade duration",
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = String.format(java.util.Locale.US, "%.1fs", settings.fadeOutDurationMs / 1000f),
+                                fontSize = 13.sp,
+                                color = settingsSubtitleColor()
+                            )
+                        }
+                        Slider(
+                            value = settings.fadeOutDurationMs.toFloat(),
+                            onValueChange = { v ->
+                                val snapped = ((v / 100f).roundToInt() * 100).coerceIn(500, 3000)
+                                if (snapped != settings.fadeOutDurationMs) {
+                                    haptics.segmentFrequentTick()
+                                    onUpdateSettings { it.copy(fadeOutDurationMs = snapped) }
+                                }
+                            },
+                            valueRange = 500f..3000f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = MaterialTheme.colorScheme.onBackground,
+                                activeTrackColor = IosGreen
+                            )
+                        )
+                    }
+                }
                 SettingsInsetDivider()
                 SettingsToggleRow(
                     title = "Auto-play on Bluetooth connect",

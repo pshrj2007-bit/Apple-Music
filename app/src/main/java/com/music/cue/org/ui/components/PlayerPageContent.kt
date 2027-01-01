@@ -217,16 +217,23 @@ fun PlayerPageContent(
     onToggleLyrics: () -> Unit,
     onOpenOutput: () -> Unit,
     onOpenQueue: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    lyricOffsetMs: Long = 0L,
+    onAdjustLyricOffset: (Long) -> Unit = {},
+    onResetLyricOffset: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val appSettings = LocalAppSettings.current
-    val haptic = LocalHapticFeedback.current
-    val maybeHaptic: () -> Unit = {
-        if (appSettings.hapticFeedback) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        }
+    val haptics = com.music.cue.org.utils.rememberHapticsManager()
+    val maybeHaptic: () -> Unit = { haptics.tap() }
+    val artworkAccent = if (appSettings.reduceAnimation) {
+        com.music.cue.org.ui.theme.AppleBlueDock
+    } else {
+        com.music.cue.org.ui.theme.rememberArtworkAccentTint(
+            artworkUri = song.albumArtUri,
+            fallback = com.music.cue.org.ui.theme.AppleBlueDock
+        )
     }
 
     val artPauseScale by animateFloatAsState(
@@ -284,8 +291,8 @@ fun PlayerPageContent(
     }
 
     val isSyncedLyrics = remember(lyrics) { LrcParser.isSynced(lyrics) }
-    val activeLyricIndex = remember(lyrics, liveLyricsPositionMs, isSyncedLyrics) {
-        if (isSyncedLyrics) LrcParser.findActiveIndex(lyrics, liveLyricsPositionMs) else -1
+    val activeLyricIndex = remember(lyrics, liveLyricsPositionMs, isSyncedLyrics, lyricOffsetMs) {
+        if (isSyncedLyrics) LrcParser.findActiveIndex(lyrics, (liveLyricsPositionMs + lyricOffsetMs).coerceAtLeast(0L)) else -1
     }
     val lyricsListState = rememberLazyListState()
     var autoScrollPausedUntilMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
@@ -395,7 +402,11 @@ fun PlayerPageContent(
                                     fontSize = if (isActive) 24.sp else 20.sp,
                                     fontWeight = FontWeight.Bold,
                                     lineHeight = if (isActive) 30.sp else 26.sp,
-                                    color = Color.White,
+                                    color = if (isActive && !appSettings.disableBlendEffects) {
+                                        androidx.compose.ui.graphics.lerp(Color.White, artworkAccent, 0.18f)
+                                    } else {
+                                        Color.White
+                                    },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .then(
@@ -405,13 +416,65 @@ fun PlayerPageContent(
                                         .then(
                                             if (line.timestampMs >= 0L) {
                                                 Modifier.clickable {
-                                                    maybeHaptic()
-                                                    seekOptimistic(line.timestampMs)
+                                                    haptics.contextClick()
+                                                    seekOptimistic((line.timestampMs - lyricOffsetMs).coerceAtLeast(0L))
                                                 }
                                             } else {
                                                 Modifier
                                             }
                                         )
+                                )
+                            }
+                        }
+                        if (isSyncedLyrics) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "-0.1s",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            haptics.segmentTick()
+                                            onAdjustLyricOffset(-100L)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                                Text(
+                                    text = String.format(java.util.Locale.US, "%+.1fs", lyricOffsetMs / 1000.0),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (lyricOffsetMs != 0L) artworkAccent else Color.White.copy(alpha = 0.72f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            haptics.confirm()
+                                            onResetLyricOffset()
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                                Text(
+                                    text = "+0.1s",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            haptics.segmentTick()
+                                            onAdjustLyricOffset(100L)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
                         }

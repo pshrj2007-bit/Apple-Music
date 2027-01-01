@@ -287,4 +287,22 @@ class UserPrefs(context: Context) {
     fun markPostNotificationsRequested() {
         prefs.edit { putBoolean("r6_notif_requested", true) }
     }
+
+    /** Per-song manual lyrics timing offset in ms (isolated prefix key; never mutates .lrc files). */
+    fun getLyricOffsetMs(trackKey: String): Long {
+        if (trackKey.isBlank()) return 0L
+        return prefs.getLong("lyric_offset_ms_$trackKey", 0L).coerceIn(-10_000L, 10_000L)
+    }
+
+    fun setLyricOffsetMs(trackKey: String, offsetMs: Long) {
+        if (trackKey.isBlank()) return
+        val clamped = offsetMs.coerceIn(-10_000L, 10_000L)
+        prefs.edit {
+            if (clamped == 0L) {
+                remove("lyric_offset_ms_$trackKey")
+            } else {
+                putLong("lyric_offset_ms_$trackKey", clamped)
+            }
+        }
+    }
 }

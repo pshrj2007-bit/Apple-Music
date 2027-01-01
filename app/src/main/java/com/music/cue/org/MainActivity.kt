@@ -142,9 +142,16 @@ class MainActivity : ComponentActivity() {
                         val duration by homeScreenViewModel.duration.collectAsState()
                         val currentAudioQuality by homeScreenViewModel.currentAudioQuality.collectAsState()
                         val currentLyrics by homeScreenViewModel.currentLyrics.collectAsState()
+                        val currentLyricOffsetMs by homeScreenViewModel.currentLyricOffsetMs.collectAsState()
                         val bitPerfectStatus by PlaybackEngineState.bitPerfectStatus.collectAsState()
                         val outputRouteStatus by PlaybackEngineState.outputRouteStatus.collectAsState()
+                        val telemetry by PlaybackEngineState.telemetry.collectAsState()
                         var showSettings by remember { mutableStateOf(false) }
+
+                        val rootView = androidx.compose.ui.platform.LocalView.current
+                        LaunchedEffect(rootView) {
+                            rootView.isHapticFeedbackEnabled = true
+                        }
 
                         val hasMiniPlayer = selectedSong != null
                         val sharedBottomPadding = DockLayoutDefaults.listBottomPadding(hasMiniPlayer = hasMiniPlayer)
@@ -352,7 +359,13 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onGoToFolder = { s ->
                                     homeScreenViewModel.openLibraryGroup(HomeTab.Folders, s.folderName, s.folderPath)
-                                }
+                                },
+                                lyricOffsetMs = currentLyricOffsetMs,
+                                onAdjustLyricOffset = { delta -> homeScreenViewModel.adjustLyricOffset(delta) },
+                                onResetLyricOffset = { homeScreenViewModel.resetLyricOffset() },
+                                bitPerfectStatus = bitPerfectStatus,
+                                outputRouteStatus = outputRouteStatus,
+                                telemetry = telemetry
                             )
                         }
 
