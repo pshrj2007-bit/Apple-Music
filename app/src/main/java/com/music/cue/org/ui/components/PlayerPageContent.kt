@@ -81,8 +81,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import android.os.Build
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.music.cue.org.R
@@ -371,111 +369,115 @@ fun PlayerPageContent(
                             )
                         }
                     } else {
-                        LazyColumn(
-                            state = lyricsListState,
-                            contentPadding = PaddingValues(vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            itemsIndexed(
-                                items = lyrics,
-                                key = { idx, line -> "lyr_${idx}_${line.timestampMs}" },
-                                contentType = { _, _ -> "lyric_line" }
-                            ) { idx, line ->
-                                val isActive = isSyncedLyrics && idx == activeLyricIndex
-                                val lineAlpha by animateFloatAsState(
-                                    targetValue = when {
-                                        !isSyncedLyrics -> 0.88f
-                                        isActive -> 1f
-                                        else -> 0.42f
-                                    },
-                                    animationSpec = tween(if (appSettings.reduceAnimation) 0 else 220),
-                                    label = "lyric_line_alpha"
-                                )
-                                val shouldBlurUnfocused = isSyncedLyrics &&
-                                    !isActive &&
-                                    appSettings.blurUnfocusedLyrics &&
-                                    !appSettings.reduceDynamicBlur &&
-                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                                Text(
-                                    text = line.text,
-                                    fontSize = if (isActive) 24.sp else 20.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    lineHeight = if (isActive) 30.sp else 26.sp,
-                                    color = if (isActive && !appSettings.disableBlendEffects) {
-                                        androidx.compose.ui.graphics.lerp(Color.White, artworkAccent, 0.18f)
-                                    } else {
-                                        Color.White
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .then(
-                                            if (shouldBlurUnfocused) Modifier.blur(1.5.dp) else Modifier
-                                        )
-                                        .graphicsLayer { alpha = lineAlpha }
-                                        .then(
-                                            if (line.timestampMs >= 0L) {
-                                                Modifier.clickable {
-                                                    haptics.contextClick()
-                                                    seekOptimistic((line.timestampMs - lyricOffsetMs).coerceAtLeast(0L))
-                                                }
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
-                                )
-                            }
-                        }
-                        if (isSyncedLyrics) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = lyricsListState,
+                                contentPadding = PaddingValues(vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
                                 modifier = Modifier
-                                    .align(Alignment.CenterHorizontally)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color.White.copy(alpha = 0.12f))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    .weight(1f)
+                                    .fillMaxWidth()
                             ) {
-                                Text(
-                                    text = "-0.1s",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
+                                itemsIndexed(
+                                    items = lyrics,
+                                    key = { idx, line -> "lyr_${idx}_${line.timestampMs}" },
+                                    contentType = { _, _ -> "lyric_line" }
+                                ) { idx, line ->
+                                    val isActive = isSyncedLyrics && idx == activeLyricIndex
+                                    val lineAlpha by animateFloatAsState(
+                                        targetValue = when {
+                                            !isSyncedLyrics -> 0.88f
+                                            isActive -> 1f
+                                            else -> 0.42f
+                                        },
+                                        animationSpec = tween(if (appSettings.reduceAnimation) 0 else 220),
+                                        label = "lyric_line_alpha"
+                                    )
+                                    val shouldBlurUnfocused = isSyncedLyrics &&
+                                        !isActive &&
+                                        appSettings.blurUnfocusedLyrics &&
+                                        !appSettings.reduceDynamicBlur &&
+                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                                    Text(
+                                        text = line.text,
+                                        fontSize = if (isActive) 24.sp else 20.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        lineHeight = if (isActive) 30.sp else 26.sp,
+                                        color = if (isActive && !appSettings.disableBlendEffects) {
+                                            androidx.compose.ui.graphics.lerp(Color.White, artworkAccent, 0.18f)
+                                        } else {
+                                            Color.White
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (shouldBlurUnfocused) Modifier.blur(1.5.dp) else Modifier
+                                            )
+                                            .graphicsLayer { alpha = lineAlpha }
+                                            .then(
+                                                if (line.timestampMs >= 0L) {
+                                                    Modifier.clickable {
+                                                        haptics.contextClick()
+                                                        seekOptimistic((line.timestampMs - lyricOffsetMs).coerceAtLeast(0L))
+                                                    }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
+                                    )
+                                }
+                            }
+                            if (isSyncedLyrics) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            haptics.segmentTick()
-                                            onAdjustLyricOffset(-100L)
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                                Text(
-                                    text = String.format(java.util.Locale.US, "%+.1fs", lyricOffsetMs / 1000.0),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (lyricOffsetMs != 0L) artworkAccent else Color.White.copy(alpha = 0.72f),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            haptics.confirm()
-                                            onResetLyricOffset()
-                                        }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                                Text(
-                                    text = "+0.1s",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            haptics.segmentTick()
-                                            onAdjustLyricOffset(100L)
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
+                                        .align(Alignment.CenterHorizontally)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "-0.1s",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                haptics.segmentTick()
+                                                onAdjustLyricOffset(-100L)
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                    Text(
+                                        text = String.format(java.util.Locale.US, "%+.1fs", lyricOffsetMs / 1000.0),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (lyricOffsetMs != 0L) artworkAccent else Color.White.copy(alpha = 0.72f),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                haptics.confirm()
+                                                onResetLyricOffset()
+                                            }
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                    Text(
+                                        text = "+0.1s",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                haptics.segmentTick()
+                                                onAdjustLyricOffset(100L)
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }

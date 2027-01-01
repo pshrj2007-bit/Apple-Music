@@ -132,16 +132,16 @@ fun EqualizerScreen(
                     color = settingsSubtitleColor()
                 )
                 TextButton(
-                        onClick = {
-                            haptics.confirm()
-                            onUpdateSettings {
-                                it.copy(
-                                    eqPreampDb = 0f,
-                                    eqBandsDb = List(7) { 0f },
-                                    channelBalance = 0f
-                                )
-                            }
+                    onClick = {
+                        haptics.confirm()
+                        onUpdateSettings {
+                            it.copy(
+                                eqPreampDb = 0f,
+                                eqBandsDb = List(7) { 0f },
+                                channelBalance = 0f
+                            )
                         }
+                    }
                 ) {
                     Text("Reset", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
                 }
