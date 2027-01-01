@@ -271,6 +271,13 @@ class HomeScreenViewModel(
         userPrefs.saveThemeMode(mode.key)
     }
 
+    fun updateAppSettings(transform: (AppSettings) -> AppSettings) {
+        val updated = transform(_appSettings.value)
+        _appSettings.value = updated
+        userPrefs.saveAppSettings(updated)
+        PlaybackService.instance?.applySettingsLive(updated)
+    }
+
     fun setSortOrder(order: SortOrder) {
         _sortOrder.value = order
         userPrefs.saveSortOrder(order.key)

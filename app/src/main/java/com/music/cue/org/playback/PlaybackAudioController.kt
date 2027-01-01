@@ -250,7 +250,7 @@ class PlaybackAudioController(
 
         val spatialSupported = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
             runCatching {
-                audioManager.spatializer.immersiveAudioLevel != Spatializer.IMMERSIVE_AUDIO_LEVEL_NONE
+                audioManager.spatializer.immersiveAudioLevel != Spatializer.SPATIALIZER_IMMERSIVE_LEVEL_NONE
             }.getOrDefault(false)
         } else {
             false

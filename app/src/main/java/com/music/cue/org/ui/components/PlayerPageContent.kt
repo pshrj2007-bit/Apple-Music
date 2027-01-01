@@ -79,14 +79,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
+import android.os.Build
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.music.cue.org.R
 import com.music.cue.org.data.AudioQualityInfo
 import com.music.cue.org.data.AudioQualityTier
 import com.music.cue.org.data.Song
+import com.music.cue.org.utils.LocalAppSettings
 import com.music.cue.org.utils.LrcParser
 import com.music.cue.org.utils.LyricLine
+import kotlinx.coroutines.delay
 
 @Composable
 fun MiniPlayerContent(
