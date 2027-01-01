@@ -5,9 +5,17 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -87,7 +95,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -102,6 +109,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -802,29 +810,34 @@ fun QueueBottomSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (shuffleEnabled) AppleBlueDock else Color.White.copy(alpha = 0.12f))
+                                .height(38.dp)
+                                .clip(CircleShape)
+                                .background(if (shuffleEnabled) Color.White.copy(alpha = 0.86f) else Color.White.copy(alpha = 0.14f))
                                 .clickable {
                                     haptics.tap()
                                     onToggleShuffle()
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Shuffle, contentDescription = "Shuffle", tint = Color.White, modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Default.Shuffle,
+                                contentDescription = "Shuffle",
+                                tint = if (shuffleEnabled) Color(0xFF1A1A20) else Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (repeatActive) AppleBlueDock else Color.White.copy(alpha = 0.12f))
+                                .height(38.dp)
+                                .clip(CircleShape)
+                                .background(if (repeatActive) Color.White.copy(alpha = 0.86f) else Color.White.copy(alpha = 0.14f))
                                 .clickable {
                                     haptics.tap()
                                     onCycleRepeat()
@@ -834,30 +847,30 @@ fun QueueBottomSheet(
                             Icon(
                                 imageVector = if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                                 contentDescription = "Repeat",
-                                tint = Color.White,
+                                tint = if (repeatActive) Color(0xFF1A1A20) else Color.White,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.White.copy(alpha = 0.12f))
+                                .height(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
                                 .clickable {
                                     haptics.tap()
                                     onCycleRepeat()
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("∞", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("∞", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.White.copy(alpha = 0.12f))
+                                .height(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
                                 .clickable {
                                     haptics.tap()
                                     onToggleShuffle()
@@ -933,25 +946,31 @@ fun QueueBottomSheet(
                                 }
                             )
 
+                            val dragScale by animateFloatAsState(
+                                targetValue = if (isDragging && !appSettings.reduceAnimation) 1.025f else 1f,
+                                animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f),
+                                label = "queue_drag_scale"
+                            )
                             val itemModifier = Modifier
                                 .zIndex(if (isDragging) 12f else 0f)
                                 .then(
                                     if (!isDragging) {
                                         Modifier.animateItem(
-                                            placementSpec = spring(
-                                                dampingRatio = 0.85f,
-                                                stiffness = Spring.StiffnessMediumLow
-                                            )
+                                            placementSpec = if (appSettings.reduceAnimation) {
+                                                tween(0)
+                                            } else {
+                                                spring(dampingRatio = 0.85f, stiffness = 300f)
+                                            }
                                         )
                                     } else {
                                         Modifier
                                     }
                                 )
                                 .graphicsLayer {
+                                    scaleX = dragScale
+                                    scaleY = dragScale
                                     if (isDragging) {
                                         translationY = draggingOffsetY
-                                        scaleX = 1.03f
-                                        scaleY = 1.03f
                                     }
                                 }
 
@@ -1420,22 +1439,22 @@ private fun PopoverRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 20.dp, vertical = 13.5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = label,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            color = Color.White,
-            modifier = Modifier.weight(1f)
-        )
-        Spacer(modifier = Modifier.width(12.dp))
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = tint.copy(alpha = 0.90f),
-            modifier = Modifier.size(19.dp)
+            tint = tint.copy(alpha = 0.92f),
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(
+            text = label,
+            fontSize = 15.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White,
+            modifier = Modifier.weight(1f)
         )
     }
 }
@@ -1769,12 +1788,15 @@ fun NowPlayingMorePopover(
     val context = LocalContext.current
     val haptics = rememberHapticsManager()
     val backdrop = LocalLiquidGlassBackdrop.current
+    val appSettings = LocalAppSettings.current
     var showPlaylistDialog by remember { mutableStateOf(false) }
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.28f))
+            .background(Color.Black.copy(alpha = 0.24f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -1786,115 +1808,127 @@ fun NowPlayingMorePopover(
             .padding(top = 56.dp, end = 20.dp),
         contentAlignment = Alignment.TopEnd
     ) {
-        Column(
-            modifier = Modifier
-                .width(236.dp)
-                .shadow(
-                    elevation = 24.dp,
-                    shape = RoundedCornerShape(22.dp),
-                    ambientColor = Color.Black.copy(alpha = 0.65f),
-                    spotColor = Color.Black.copy(alpha = 0.80f)
-                )
-                .hazeGlassPill(
-                    backdrop = backdrop,
-                    cornerRadius = 22.dp,
-                    tintColor = Color(0xFF1C1C22).copy(alpha = 0.72f),
-                    fallbackColor = Color(0xFF202026).copy(alpha = 0.94f)
-                )
-                .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
-                )
+        AnimatedVisibility(
+            visible = visible,
+            enter = if (appSettings.reduceAnimation) {
+                fadeIn(tween(0))
+            } else {
+                fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                    scaleIn(
+                        initialScale = 0.88f,
+                        transformOrigin = TransformOrigin(1f, 0f),
+                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f)
+                    )
+            },
+            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.92f, transformOrigin = TransformOrigin(1f, 0f))
         ) {
-            // Centered top Star (Like) toggle button
-            Box(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        haptics.tap()
-                        onToggleFavorite()
-                    }
-                    .padding(vertical = 12.dp),
-                contentAlignment = Alignment.Center
+                    .width(252.dp)
+                    .shadow(
+                        elevation = 24.dp,
+                        shape = RoundedCornerShape(26.dp),
+                        ambientColor = Color.Black.copy(alpha = 0.60f),
+                        spotColor = Color.Black.copy(alpha = 0.78f)
+                    )
+                    .hazeGlassPill(
+                        backdrop = backdrop,
+                        cornerRadius = 26.dp,
+                        tintColor = Color(0xFF1C1C22).copy(alpha = 0.62f),
+                        fallbackColor = Color(0xFF202026).copy(alpha = 0.94f)
+                    )
+                    .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(26.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                // Centered top Star (Like) toggle button
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            haptics.tap()
+                            onToggleFavorite()
+                        }
+                        .padding(vertical = 14.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (isFavorite) Icons.Default.Star else Icons.Outlined.StarOutline,
-                        contentDescription = if (isFavorite) "Unlike" else "Like",
-                        tint = if (isFavorite) AppleBlueDock else Color.White,
-                        modifier = Modifier.size(26.dp)
-                    )
-                    Text(
-                        text = if (isFavorite) "Liked" else "Like",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isFavorite) AppleBlueDock else Color.White.copy(alpha = 0.82f)
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Default.Star else Icons.Outlined.StarOutline,
+                            contentDescription = if (isFavorite) "Unlike" else "Like",
+                            tint = if (isFavorite) AppleBlueDock else Color.White,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Text(
+                            text = if (isFavorite) "Liked" else "Like",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isFavorite) AppleBlueDock else Color.White.copy(alpha = 0.88f)
+                        )
+                    }
                 }
-            }
 
-            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-            PopoverRow(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlist") {
-                haptics.tap()
-                showPlaylistDialog = true
-            }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-            PopoverRow(Icons.AutoMirrored.Filled.PlaylistPlay, "Play next") {
-                haptics.tap()
-                onPlayNext()
-                Toast.makeText(context, "Playing next", Toast.LENGTH_SHORT).show()
-                onDismiss()
-            }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-            PopoverRow(Icons.AutoMirrored.Filled.QueueMusic, "Add to queue") {
-                haptics.tap()
-                onAddToQueue()
-                Toast.makeText(context, "Added to queue", Toast.LENGTH_SHORT).show()
-                onDismiss()
-            }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-            PopoverRow(Icons.Default.Info, "Song Info") {
-                haptics.tap()
-                onDismiss()
-                onOpenSongInfo()
-            }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-            PopoverRow(Icons.Default.Bedtime, "Sleep timer") {
-                haptics.tap()
-                onDismiss()
-                onOpenSleepTimer()
-            }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-            PopoverRow(Icons.Default.Lyrics, "Lyrics offset") {
-                haptics.tap()
-                onDismiss()
-                onOpenLyricsOffset()
-            }
-            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-            PopoverRow(Icons.Default.ContentCopy, "Copy log") {
-                haptics.confirm()
-                val logText = buildString {
-                    appendLine("=== Apple Music Offline Playback Log ===")
-                    appendLine("Track: ${song.title} — ${song.artist}")
-                    appendLine("Album: ${song.album}")
-                    appendLine("File: ${song.filePath}")
-                    appendLine("Format: ${qualityInfo?.codecLabel ?: song.fileExtension.uppercase()} | ${qualityInfo?.sampleRateHz ?: telemetry.activeSampleRateHz ?: "?"} Hz | ${qualityInfo?.bitDepth ?: "?"}-bit | ${qualityInfo?.bitrateBps?.let { "${(it + 500) / 1000} kbps" } ?: "?"}")
-                    appendLine("Output Route: ${outputRouteStatus.activeDeviceName} (fixedVol=${telemetry.isVolumeFixed})")
-                    appendLine("Encoding: ${telemetry.activeEncodingLabel ?: outputRouteStatus.encodingLabel}")
-                    appendLine("Bit-Perfect: ${bitPerfectStatus.active} (${bitPerfectStatus.title})")
-                    appendLine("ReplayGain: ${String.format(Locale.US, "%+.2f dB", telemetry.activeReplayGainDb)} bypass=${telemetry.replayGainBypassReason ?: "none"}")
-                    appendLine("Audio Session: #${telemetry.audioSessionId} | Buffer: ${telemetry.bufferedDurationMs} ms")
-                    appendLine("Lyric Offset: ${lyricOffsetMs} ms")
+                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                PopoverRow(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlist") {
+                    haptics.tap()
+                    showPlaylistDialog = true
                 }
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("Playback Log", logText))
-                Toast.makeText(context, "Playback log copied", Toast.LENGTH_SHORT).show()
-                onDismiss()
+                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                PopoverRow(Icons.AutoMirrored.Filled.PlaylistPlay, "Play next") {
+                    haptics.tap()
+                    onPlayNext()
+                    Toast.makeText(context, "Playing next", Toast.LENGTH_SHORT).show()
+                    onDismiss()
+                }
+                PopoverRow(Icons.AutoMirrored.Filled.QueueMusic, "Add to queue") {
+                    haptics.tap()
+                    onAddToQueue()
+                    Toast.makeText(context, "Added to queue", Toast.LENGTH_SHORT).show()
+                    onDismiss()
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                PopoverRow(Icons.Default.Info, "Song Info") {
+                    haptics.tap()
+                    onDismiss()
+                    onOpenSongInfo()
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                PopoverRow(Icons.Default.Bedtime, "Sleep timer") {
+                    haptics.tap()
+                    onDismiss()
+                    onOpenSleepTimer()
+                }
+                PopoverRow(Icons.Default.Lyrics, "Lyrics offset") {
+                    haptics.tap()
+                    onDismiss()
+                    onOpenLyricsOffset()
+                }
+                PopoverRow(Icons.Default.ContentCopy, "Copy log") {
+                    haptics.confirm()
+                    val logText = buildString {
+                        appendLine("=== Apple Music Offline Playback Log ===")
+                        appendLine("Track: ${song.title} — ${song.artist}")
+                        appendLine("Album: ${song.album}")
+                        appendLine("File: ${song.filePath}")
+                        appendLine("Format: ${qualityInfo?.codecLabel ?: song.fileExtension.uppercase()} | ${qualityInfo?.sampleRateHz ?: telemetry.activeSampleRateHz ?: "?"} Hz | ${qualityInfo?.bitDepth ?: "?"}-bit | ${qualityInfo?.bitrateBps?.let { "${(it + 500) / 1000} kbps" } ?: "?"}")
+                        appendLine("Output Route: ${outputRouteStatus.activeDeviceName} (fixedVol=${telemetry.isVolumeFixed})")
+                        appendLine("Encoding: ${telemetry.activeEncodingLabel ?: outputRouteStatus.encodingLabel}")
+                        appendLine("Bit-Perfect: ${bitPerfectStatus.active} (${bitPerfectStatus.title})")
+                        appendLine("ReplayGain: ${String.format(Locale.US, "%+.2f dB", telemetry.activeReplayGainDb)} bypass=${telemetry.replayGainBypassReason ?: "none"}")
+                        appendLine("Audio Session: #${telemetry.audioSessionId} | Buffer: ${telemetry.bufferedDurationMs} ms")
+                        appendLine("Lyric Offset: ${lyricOffsetMs} ms")
+                    }
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("Playback Log", logText))
+                    Toast.makeText(context, "Playback log copied", Toast.LENGTH_SHORT).show()
+                    onDismiss()
+                }
             }
         }
     }

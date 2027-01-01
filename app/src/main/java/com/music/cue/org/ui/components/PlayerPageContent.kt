@@ -3,6 +3,7 @@ package com.music.cue.org.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -20,6 +21,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -335,7 +338,7 @@ fun PlayerPageContent(
     val appSettings = LocalAppSettings.current
     val haptics = com.music.cue.org.utils.rememberHapticsManager()
     val maybeHaptic: () -> Unit = { haptics.tap() }
-    val artworkAccent = if (appSettings.reduceAnimation) {
+    val rawArtworkAccent = if (appSettings.reduceAnimation) {
         com.music.cue.org.ui.theme.AppleBlueDock
     } else {
         com.music.cue.org.ui.theme.rememberArtworkAccentTint(
@@ -343,6 +346,11 @@ fun PlayerPageContent(
             fallback = com.music.cue.org.ui.theme.AppleBlueDock
         )
     }
+    val artworkAccent by animateColorAsState(
+        targetValue = rawArtworkAccent,
+        animationSpec = tween(durationMillis = if (appSettings.reduceAnimation) 0 else 350, easing = FastOutSlowInEasing),
+        label = "artwork_accent_crossfade"
+    )
 
     // AudioManager volume sync (respects isVolumeFixed)
     val audioManager = remember(context) {
@@ -583,11 +591,14 @@ fun PlayerPageContent(
                                             !isSyncedLyrics -> 0.88f
                                             isActive -> 1f
                                             line.isBackgroundVocal -> 0.34f
-                                            distance == 1 -> if (isBelowActive) 0.58f else 0.44f
-                                            distance == 2 -> if (isBelowActive) 0.40f else 0.30f
+                                            distance == 1 -> if (isBelowActive) 0.42f else 0.38f
+                                            distance == 2 -> if (isBelowActive) 0.36f else 0.28f
                                             else -> 0.24f
                                         },
-                                        animationSpec = tween(if (appSettings.reduceAnimation) 0 else 240),
+                                        animationSpec = tween(
+                                            durationMillis = if (appSettings.reduceAnimation) 0 else 360,
+                                            easing = FastOutSlowInEasing
+                                        ),
                                         label = "lyric_line_alpha"
                                     )
                                     val lineOffsetY by animateFloatAsState(
@@ -600,7 +611,11 @@ fun PlayerPageContent(
                                                 else -> -(distance.coerceAtMost(2) * 3f)
                                             }
                                         },
-                                        animationSpec = tween(if (appSettings.reduceAnimation) 0 else 280, easing = FastOutSlowInEasing),
+                                        animationSpec = if (appSettings.reduceAnimation) {
+                                            tween(0)
+                                        } else {
+                                            spring(dampingRatio = 0.85f, stiffness = 300f)
+                                        },
                                         label = "lyric_line_offset"
                                     )
                                     val canBlur = isSyncedLyrics &&
@@ -610,9 +625,9 @@ fun PlayerPageContent(
                                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                                     val blurRadius = when {
                                         !canBlur -> 0.dp
-                                        distance == 1 -> 1.0.dp
-                                        distance == 2 -> 2.0.dp
-                                        else -> 3.0.dp
+                                        distance == 1 -> 0.8.dp
+                                        distance == 2 -> 1.8.dp
+                                        else -> 2.6.dp
                                     }
 
                                     if (line.isInstrumental) {
@@ -646,7 +661,7 @@ fun PlayerPageContent(
                                                         .clip(CircleShape)
                                                         .background(
                                                             if (isActive && !appSettings.disableBlendEffects) {
-                                                                androidx.compose.ui.graphics.lerp(Color.White, artworkAccent, 0.18f)
+                                                                androidx.compose.ui.graphics.lerp(Color.White, artworkAccent, 0.14f)
                                                             } else {
                                                                 Color.White
                                                             }
@@ -655,12 +670,8 @@ fun PlayerPageContent(
                                             }
                                         }
                                     } else {
-                                        val activeWordColor = if (isActive && !appSettings.disableBlendEffects) {
-                                            androidx.compose.ui.graphics.lerp(Color.White, artworkAccent, 0.12f)
-                                        } else {
-                                            Color.White
-                                        }
-                                        val upcomingWordColor = Color.White.copy(alpha = 0.36f)
+                                        val activeWordColor = Color.White
+                                        val upcomingWordColor = Color.White.copy(alpha = 0.42f)
                                         val hasWordTimings = isActive && line.words.size >= 2 && !appSettings.reduceAnimation
                                         val lineNextTimestampMs = lyrics.getOrNull(idx + 1)?.timestampMs
 
@@ -717,16 +728,16 @@ fun PlayerPageContent(
                                             textAlign = TextAlign.Start
                                         )
                                         val lineFontSize = when {
-                                            isActive -> 26.sp
-                                            line.isBackgroundVocal -> 18.sp
-                                            else -> 21.sp
+                                            isActive -> 28.sp
+                                            line.isBackgroundVocal -> 20.sp
+                                            else -> 26.sp
                                         }
                                         val lineHeightSp = when {
                                             isActive -> 38.sp
-                                            line.isBackgroundVocal -> 28.sp
-                                            else -> 31.sp
+                                            line.isBackgroundVocal -> 30.sp
+                                            else -> 34.sp
                                         }
-                                        val lineWeight = if (line.isBackgroundVocal) FontWeight.Medium else FontWeight.Bold
+                                        val lineWeight = if (line.isBackgroundVocal) FontWeight.SemiBold else FontWeight.ExtraBold
 
                                         if (annotatedText != null) {
                                             Text(
@@ -1084,8 +1095,16 @@ fun PlayerPageContent(
 
         AnimatedVisibility(
             visible = showBottomControls,
-            enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
-            exit = shrinkVertically(spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(160))
+            enter = if (appSettings.reduceAnimation) {
+                EnterTransition.None
+            } else {
+                expandVertically(spring(dampingRatio = 0.85f, stiffness = 300f)) + fadeIn(tween(340, easing = FastOutSlowInEasing))
+            },
+            exit = if (appSettings.reduceAnimation) {
+                ExitTransition.None
+            } else {
+                shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 300f)) + fadeOut(tween(300, easing = FastOutSlowInEasing))
+            }
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -1142,17 +1161,17 @@ fun PlayerPageContent(
                     Color.White.copy(alpha = 0.58f)
                 }
 
-                // Brief offline lyrics status line above the scrubber when local/embedded lyrics are present
-                if (!lyricsSourceLabel.isNullOrBlank() && lyrics.isNotEmpty()) {
+                // Brief offline lyrics status line left-aligned above the scrubber
+                if (isLyricsMode && !lyricsSourceLabel.isNullOrBlank() && lyrics.isNotEmpty()) {
                     Text(
                         text = lyricsSourceLabel,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.50f),
+                        color = Color.White.copy(alpha = 0.56f),
                         maxLines = 1,
                         modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .padding(bottom = 4.dp)
+                            .align(Alignment.Start)
+                            .padding(bottom = 6.dp)
                     )
                 }
 
@@ -1243,7 +1262,29 @@ fun PlayerPageContent(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                // Oversized balanced rounded transport controls with aspectRatio(1f) touch targets
+                // Oversized balanced rounded transport controls with aspectRatio(1f) & spring press-pop
+                val prevInteraction = remember { MutableInteractionSource() }
+                val prevPressed by prevInteraction.collectIsPressedAsState()
+                val prevScale by animateFloatAsState(
+                    targetValue = if (prevPressed && !appSettings.reduceAnimation) 0.88f else 1f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+                    label = "prev_press_scale"
+                )
+                val playInteraction = remember { MutableInteractionSource() }
+                val playPressed by playInteraction.collectIsPressedAsState()
+                val playScale by animateFloatAsState(
+                    targetValue = if (playPressed && !appSettings.reduceAnimation) 0.88f else 1f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+                    label = "play_press_scale"
+                )
+                val nextInteraction = remember { MutableInteractionSource() }
+                val nextPressed by nextInteraction.collectIsPressedAsState()
+                val nextScale by animateFloatAsState(
+                    targetValue = if (nextPressed && !appSettings.reduceAnimation) 0.88f else 1f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+                    label = "next_press_scale"
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1254,9 +1295,14 @@ fun PlayerPageContent(
                             maybeHaptic()
                             onPrevious()
                         },
+                        interactionSource = prevInteraction,
                         modifier = Modifier
                             .size(64.dp)
                             .aspectRatio(1f)
+                            .graphicsLayer {
+                                scaleX = prevScale
+                                scaleY = prevScale
+                            }
                     ) {
                         RoundedSkipIcon(
                             isNext = false,
@@ -1271,9 +1317,14 @@ fun PlayerPageContent(
                             maybeHaptic()
                             onTogglePlay()
                         },
+                        interactionSource = playInteraction,
                         modifier = Modifier
                             .size(76.dp)
                             .aspectRatio(1f)
+                            .graphicsLayer {
+                                scaleX = playScale
+                                scaleY = playScale
+                            }
                     ) {
                         if (isPlaying) {
                             RoundedPauseIcon(
@@ -1296,9 +1347,14 @@ fun PlayerPageContent(
                             maybeHaptic()
                             onNext()
                         },
+                        interactionSource = nextInteraction,
                         modifier = Modifier
                             .size(64.dp)
                             .aspectRatio(1f)
+                            .graphicsLayer {
+                                scaleX = nextScale
+                                scaleY = nextScale
+                            }
                     ) {
                         RoundedSkipIcon(
                             isNext = true,
@@ -1370,7 +1426,7 @@ fun PlayerPageContent(
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(
-                                if (isLyricsMode) Color.White.copy(alpha = 0.24f) else Color.Transparent
+                                if (isLyricsMode) Color.White.copy(alpha = 0.86f) else Color.Transparent
                             )
                             .clickable {
                                 maybeHaptic()
@@ -1380,7 +1436,11 @@ fun PlayerPageContent(
                         contentAlignment = Alignment.Center
                     ) {
                         LyricsQuoteBubbleIcon(
-                            color = if (appSettings.disableBlendEffects || isLyricsMode) Color.White else Color.White.copy(alpha = 0.78f),
+                            color = when {
+                                isLyricsMode -> Color(0xFF1A1A20)
+                                appSettings.disableBlendEffects -> Color.White
+                                else -> Color.White.copy(alpha = 0.82f)
+                            },
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -1448,13 +1508,29 @@ private fun ActionCircleButton(
     contentDescription: String,
     icon: @Composable () -> Unit
 ) {
+    val appSettings = LocalAppSettings.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !appSettings.reduceAnimation) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+        label = "action_circle_press_scale"
+    )
     Box(
         modifier = Modifier
             .size(36.dp)
             .aspectRatio(1f)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(CircleShape)
-            .background(Color(0xFF3A3A3C).copy(alpha = 0.62f))
-            .clickable(onClick = onClick),
+            .background(Color(0xFF3A3A3C).copy(alpha = 0.52f))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         icon()
@@ -1523,8 +1599,8 @@ private fun CapsuleBarSlider(
 ) {
     var isDragging by remember { mutableStateOf(false) }
     val trackHeight by animateDpAsState(
-        targetValue = if (isDragging) 9.dp else 4.5.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (isDragging) 9.dp else 5.5.dp,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 350f),
         label = "capsule_track_height"
     )
 

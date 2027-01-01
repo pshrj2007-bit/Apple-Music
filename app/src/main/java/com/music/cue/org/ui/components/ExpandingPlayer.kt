@@ -232,8 +232,8 @@ fun ExpandingPlayer(
                 offset.animateTo(
                     swipeLimit,
                     androidx.compose.animation.core.spring(
-                        dampingRatio = 0.86f,
-                        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+                        dampingRatio = 0.82f,
+                        stiffness = 350f
                     )
                 )
             }
@@ -249,8 +249,8 @@ fun ExpandingPlayer(
                 offset.animateTo(
                     0f,
                     androidx.compose.animation.core.spring(
-                        dampingRatio = 0.84f,
-                        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+                        dampingRatio = 0.82f,
+                        stiffness = 350f
                     )
                 )
             }
@@ -333,8 +333,8 @@ fun ExpandingPlayer(
                                     offset.animateTo(
                                         targetValue = targetValue,
                                         animationSpec = androidx.compose.animation.core.spring(
-                                            dampingRatio = 0.86f,
-                                            stiffness = 380f
+                                            dampingRatio = 0.82f,
+                                            stiffness = 350f
                                         ),
                                         initialVelocity = velocity
                                     )
@@ -430,9 +430,17 @@ fun ExpandingPlayer(
 
                     // Dedicated full-bleed blurred background artwork / Glassy mesh layer (Haze 2 source)
                     if (f > 0.04f) {
-                        val accentColor = com.music.cue.org.ui.theme.rememberArtworkAccentTint(
+                        val rawAccentColor = com.music.cue.org.ui.theme.rememberArtworkAccentTint(
                             artworkUri = song.albumArtUri,
                             fallback = AppleBlueDock
+                        )
+                        val accentColor by androidx.compose.animation.animateColorAsState(
+                            targetValue = rawAccentColor,
+                            animationSpec = tween(
+                                durationMillis = if (appSettings.reduceAnimation) 0 else 350,
+                                easing = FastOutSlowInEasing
+                            ),
+                            label = "player_bg_accent_crossfade"
                         )
                         val isGlassy = appSettings.playerTheme == PlayerTheme.GLASSY
                         val isSimple = appSettings.playerTheme == PlayerTheme.SIMPLE
