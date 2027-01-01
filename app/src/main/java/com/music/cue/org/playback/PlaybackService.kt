@@ -39,11 +39,23 @@ class PlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private lateinit var userPrefs: UserPrefs
+    private lateinit var rawPrefs: android.content.SharedPreferences
     private var currentSettings: AppSettings = AppSettings()
     private var userExplicitlyPaused: Boolean = false
     private var isFadingVolume: Boolean = false
     private var fadeJob: Job? = null
     private var crossfadeMonitorJob: Job? = null
+
+    private val prefsChangeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key != null && key.startsWith("r6_")) {
+            serviceScope.launch {
+                val updated = userPrefs.getAppSettings()
+                if (updated != currentSettings) {
+                    applySettingsLive(updated)
+                }
+            }
+        }
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -99,6 +111,8 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         instance = this
         userPrefs = UserPrefs(this)
+        rawPrefs = getSharedPreferences("cue_prefs", Context.MODE_PRIVATE)
+        rawPrefs.registerOnSharedPreferenceChangeListener(prefsChangeListener)
         currentSettings = userPrefs.getAppSettings()
 
         audioController = PlaybackAudioController(
@@ -134,6 +148,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        runCatching { rawPrefs.unregisterOnSharedPreferenceChangeListener(prefsChangeListener) }
         fadeJob?.cancel()
         crossfadeMonitorJob?.cancel()
         serviceScope.cancel()

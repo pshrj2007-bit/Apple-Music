@@ -451,6 +451,8 @@ class PlaybackAudioController(
             } else {
                 loudnessEnhancer?.enabled = false
             }
+        }.onFailure { err ->
+            android.util.Log.w("PlaybackAudioCtrl", "LoudnessEnhancer failed on session=$activeSessionId", err)
         }
 
         // 7-band Equalizer (DynamicsProcessing on API 28+, Equalizer fallback on API 24-27)
@@ -468,6 +470,7 @@ class PlaybackAudioController(
                             false
                         ).build()
                         dynamicsProcessing = DynamicsProcessing(0, activeSessionId, config)
+                        android.util.Log.d("PlaybackAudioCtrl", "Bound DynamicsProcessing to session=$activeSessionId")
                     }
                     dynamicsProcessing?.let { dp ->
                         dp.setInputGainAllChannelsTo(settings.eqPreampDb.coerceIn(-6f, 6f))
@@ -483,12 +486,15 @@ class PlaybackAudioController(
                 } else {
                     dynamicsProcessing?.enabled = false
                 }
+            }.onFailure { err ->
+                android.util.Log.w("PlaybackAudioCtrl", "DynamicsProcessing failed on session=$activeSessionId", err)
             }
         } else {
             runCatching {
                 if (shouldEnableEq) {
                     if (legacyEqualizer == null) {
                         legacyEqualizer = Equalizer(0, activeSessionId)
+                        android.util.Log.d("PlaybackAudioCtrl", "Bound legacy Equalizer to session=$activeSessionId")
                     }
                     legacyEqualizer?.let { eq ->
                         val bandCount = eq.numberOfBands.toInt().coerceAtLeast(1)
@@ -509,6 +515,8 @@ class PlaybackAudioController(
                 } else {
                     legacyEqualizer?.enabled = false
                 }
+            }.onFailure { err ->
+                android.util.Log.w("PlaybackAudioCtrl", "Legacy Equalizer failed on session=$activeSessionId", err)
             }
         }
     }

@@ -170,13 +170,17 @@ data class LiquidGlassColors(
 )
 
 object LiquidGlassDefaults {
-    fun colors(isDark: Boolean, emphasized: Boolean = false): LiquidGlassColors {
-        val supportsLiveBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    fun colors(
+        isDark: Boolean,
+        emphasized: Boolean = false,
+        useSolidFallback: Boolean = false
+    ): LiquidGlassColors {
+        val supportsLiveBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !useSolidFallback
         return if (isDark) {
             if (emphasized) {
                 LiquidGlassColors(
-                    topFill = Color(0xFF28282C).copy(alpha = if (supportsLiveBlur) 0.56f else 0.84f),
-                    bottomFill = Color(0xFF161619).copy(alpha = if (supportsLiveBlur) 0.66f else 0.90f),
+                    topFill = Color(0xFF28282C).copy(alpha = if (supportsLiveBlur) 0.56f else 0.90f),
+                    bottomFill = Color(0xFF161619).copy(alpha = if (supportsLiveBlur) 0.66f else 0.94f),
                     sheenTop = Color.White.copy(alpha = 0.16f),
                     borderTop = Color.White.copy(alpha = 0.34f),
                     borderMid = Color.White.copy(alpha = 0.12f),
@@ -187,8 +191,8 @@ object LiquidGlassDefaults {
                 )
             } else {
                 LiquidGlassColors(
-                    topFill = Color(0xFF222225).copy(alpha = if (supportsLiveBlur) 0.50f else 0.78f),
-                    bottomFill = Color(0xFF18181A).copy(alpha = if (supportsLiveBlur) 0.60f else 0.84f),
+                    topFill = Color(0xFF222225).copy(alpha = if (supportsLiveBlur) 0.50f else 0.86f),
+                    bottomFill = Color(0xFF18181A).copy(alpha = if (supportsLiveBlur) 0.60f else 0.92f),
                     sheenTop = Color.White.copy(alpha = 0.11f),
                     borderTop = Color.White.copy(alpha = 0.26f),
                     borderMid = Color.White.copy(alpha = 0.10f),
@@ -201,8 +205,8 @@ object LiquidGlassDefaults {
         } else {
             if (emphasized) {
                 LiquidGlassColors(
-                    topFill = Color.White.copy(alpha = if (supportsLiveBlur) 0.66f else 0.90f),
-                    bottomFill = Color(0xFFF2F2F7).copy(alpha = if (supportsLiveBlur) 0.60f else 0.86f),
+                    topFill = Color.White.copy(alpha = if (supportsLiveBlur) 0.66f else 0.94f),
+                    bottomFill = Color(0xFFF2F2F7).copy(alpha = if (supportsLiveBlur) 0.60f else 0.92f),
                     sheenTop = Color.White.copy(alpha = 0.55f),
                     borderTop = Color.White.copy(alpha = 0.92f),
                     borderMid = Color.Black.copy(alpha = 0.07f),
@@ -213,8 +217,8 @@ object LiquidGlassDefaults {
                 )
             } else {
                 LiquidGlassColors(
-                    topFill = Color(0xFFF7F7FA).copy(alpha = if (supportsLiveBlur) 0.58f else 0.82f),
-                    bottomFill = Color(0xFFECECF1).copy(alpha = if (supportsLiveBlur) 0.54f else 0.78f),
+                    topFill = Color(0xFFF7F7FA).copy(alpha = if (supportsLiveBlur) 0.58f else 0.90f),
+                    bottomFill = Color(0xFFECECF1).copy(alpha = if (supportsLiveBlur) 0.54f else 0.88f),
                     sheenTop = Color.White.copy(alpha = 0.45f),
                     borderTop = Color.White.copy(alpha = 0.85f),
                     borderMid = Color.Black.copy(alpha = 0.06f),
@@ -249,7 +253,13 @@ fun Modifier.liquidGlass(
     tintOverride: Color? = null
 ): Modifier = composed {
     val dark = isDark ?: isSystemInDarkTheme()
-    val colors = LiquidGlassDefaults.colors(isDark = dark, emphasized = emphasized)
+    val settings = com.music.cue.org.utils.LocalAppSettings.current
+    val solidFallback = !settings.liquidGlassEnabled || settings.reduceDynamicBlur
+    val colors = LiquidGlassDefaults.colors(
+        isDark = dark,
+        emphasized = emphasized,
+        useSolidFallback = solidFallback
+    )
     val isCapsule = shape == CircleShape
 
     this

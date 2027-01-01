@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val themeMode by homeScreenViewModel.themeMode.collectAsState()
+            val appSettings by homeScreenViewModel.appSettings.collectAsState()
             val systemDark = isSystemInDarkTheme()
             val useDarkTheme = when (themeMode) {
                 ThemeMode.Dark -> true
@@ -92,7 +93,7 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.System -> systemDark
             }
 
-            CueTheme(darkTheme = useDarkTheme) {
+            CueTheme(darkTheme = useDarkTheme, fontStyle = appSettings.fontStyle) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
@@ -128,7 +129,6 @@ class MainActivity : ComponentActivity() {
                         val duration by homeScreenViewModel.duration.collectAsState()
                         val currentAudioQuality by homeScreenViewModel.currentAudioQuality.collectAsState()
                         val currentLyrics by homeScreenViewModel.currentLyrics.collectAsState()
-                        val appSettings by homeScreenViewModel.appSettings.collectAsState()
                         val bitPerfectStatus by PlaybackEngineState.bitPerfectStatus.collectAsState()
                         val outputRouteStatus by PlaybackEngineState.outputRouteStatus.collectAsState()
                         var showSettings by remember { mutableStateOf(false) }

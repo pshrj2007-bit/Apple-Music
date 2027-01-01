@@ -578,6 +578,37 @@ fun PlayerPageContent(
 
         Spacer(modifier = Modifier.height(6.dp))
 
+        // Optional single-line live lyric preview when not in full Lyrics mode
+        if (!appSettings.hideLyricsPreview && !isLyricsMode && lyrics.isNotEmpty()) {
+            val previewText = when {
+                isSyncedLyrics && activeLyricIndex in lyrics.indices -> lyrics[activeLyricIndex].text
+                else -> lyrics.firstOrNull()?.text.orEmpty()
+            }
+            if (previewText.isNotBlank()) {
+                Text(
+                    text = previewText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (appSettings.disableBlendEffects) Color.White else Color.White.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            maybeHaptic()
+                            onToggleLyrics()
+                        }
+                        .padding(bottom = 6.dp)
+                )
+            }
+        }
+
+        val controlSecondaryColor = if (appSettings.disableBlendEffects) {
+            Color.White.copy(alpha = 0.92f)
+        } else {
+            Color.White.copy(alpha = 0.58f)
+        }
+
         // Sleek capsule scrubber (no protruding thumb dot at rest; thickens slightly while dragged)
         CapsuleBarSlider(
             value = progressFraction,
@@ -586,13 +617,14 @@ fun PlayerPageContent(
                 scrubFraction = fraction
             },
             onValueChangeFinished = {
+                maybeHaptic()
                 if (duration > 0) {
                     onSeek((scrubFraction * duration).toLong())
                 }
                 isScrubbing = false
             },
-            activeColor = Color.White.copy(alpha = 0.92f),
-            trackColor = Color.White.copy(alpha = 0.24f)
+            activeColor = if (appSettings.disableBlendEffects) Color.White else Color.White.copy(alpha = 0.92f),
+            trackColor = Color.White.copy(alpha = if (appSettings.disableBlendEffects) 0.34f else 0.24f)
         )
 
         Spacer(modifier = Modifier.height(6.dp))
@@ -606,7 +638,7 @@ fun PlayerPageContent(
             Text(
                 text = formatTimeCompact(displayPosition),
                 fontSize = 11.sp,
-                color = Color.White.copy(alpha = 0.58f),
+                color = controlSecondaryColor,
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
             )
 
@@ -614,7 +646,7 @@ fun PlayerPageContent(
                 audioQuality?.tier == AudioQualityTier.LOSSLESS ||
                 (audioQuality == null && song.isLossless)
             val badgeText = audioQuality?.badgeLabel ?: if (song.isLossless) "Lossless" else "Standard"
-            val pillContentColor = Color.White.copy(alpha = 0.80f)
+            val pillContentColor = if (appSettings.disableBlendEffects) Color.White else Color.White.copy(alpha = 0.80f)
 
             Row(
                 modifier = Modifier
@@ -625,7 +657,6 @@ fun PlayerPageContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (isLosslessTier) {
-                    // Exact 28:16 aspect ratio preserving XML strokeAlpha stepping
                     Image(
                         painter = painterResource(id = R.drawable.ic_lossless_wave),
                         contentDescription = null,
@@ -651,7 +682,7 @@ fun PlayerPageContent(
                     "-${formatTimeCompact(remainingMs)}"
                 },
                 fontSize = 11.sp,
-                color = Color.White.copy(alpha = 0.58f),
+                color = controlSecondaryColor,
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
             )
         }
@@ -665,7 +696,10 @@ fun PlayerPageContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
-                onClick = onPrevious,
+                onClick = {
+                    maybeHaptic()
+                    onPrevious()
+                },
                 modifier = Modifier.size(64.dp)
             ) {
                 Icon(
@@ -676,7 +710,10 @@ fun PlayerPageContent(
                 )
             }
             IconButton(
-                onClick = onTogglePlay,
+                onClick = {
+                    maybeHaptic()
+                    onTogglePlay()
+                },
                 modifier = Modifier.size(78.dp)
             ) {
                 Icon(
@@ -687,7 +724,10 @@ fun PlayerPageContent(
                 )
             }
             IconButton(
-                onClick = onNext,
+                onClick = {
+                    maybeHaptic()
+                    onNext()
+                },
                 modifier = Modifier.size(64.dp)
             ) {
                 Icon(
@@ -714,11 +754,14 @@ fun PlayerPageContent(
                     .background(
                         if (isLyricsMode) Color.White.copy(alpha = 0.24f) else Color.Transparent
                     )
-                    .clickable(onClick = onToggleLyrics),
+                    .clickable {
+                        maybeHaptic()
+                        onToggleLyrics()
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 LyricsQuoteBubbleIcon(
-                    color = Color.White.copy(alpha = if (isLyricsMode) 1f else 0.78f),
+                    color = if (appSettings.disableBlendEffects || isLyricsMode) Color.White else Color.White.copy(alpha = 0.78f),
                     modifier = Modifier.size(22.dp)
                 )
             }

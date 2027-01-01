@@ -1,6 +1,7 @@
 package com.music.cue.org.screens.home
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -144,7 +145,35 @@ fun HomeScreen(
                     )
                 }
                 else -> {
-                    Header(title = selectedGroup ?: "", onBack = { viewModel.navigateBack() })
+                    val appSettings = com.music.cue.org.utils.LocalAppSettings.current
+                    val groupArt = songs.firstOrNull { it.albumArtUri != null }?.albumArtUri
+                    if (appSettings.fullScreenAlbumCover && groupArt != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp)
+                        ) {
+                            coil.compose.AsyncImage(
+                                model = groupArt,
+                                contentDescription = null,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            0.0f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.25f),
+                                            1.0f to MaterialTheme.colorScheme.background
+                                        )
+                                    )
+                            )
+                            Header(title = selectedGroup ?: "", onBack = { viewModel.navigateBack() })
+                        }
+                    } else {
+                        Header(title = selectedGroup ?: "", onBack = { viewModel.navigateBack() })
+                    }
                     LiquidGlassSearchPill(
                         query = searchQuery,
                         onQueryChange = { viewModel.updateSearchQuery(it) },
