@@ -26,12 +26,24 @@ enum class AppFontStyle(val key: String, val label: String, val description: Str
 
 enum class PlayerTheme(val key: String, val label: String) {
     DEFAULT("default", "Default"),
+    GLASSY("glassy", "Glassy"),
     LEGACY("legacy", "Legacy"),
     SIMPLE("simple", "Simple");
 
     companion object {
         fun fromKey(key: String?): PlayerTheme =
             entries.firstOrNull { it.key == key } ?: DEFAULT
+    }
+}
+
+enum class HomeSectionId(val key: String, val label: String) {
+    SPEED_DIAL("speed_dial", "Listen Again"),
+    TOP_PICKS("top_picks", "Top Picks for You"),
+    RECENT("recent", "Recently Played");
+
+    companion object {
+        fun fromKey(key: String?): HomeSectionId? =
+            entries.firstOrNull { it.key == key }
     }
 }
 
@@ -60,6 +72,7 @@ data class AppSettings(
     val eqPreampDb: Float = 0f,
     val eqBandsDb: List<Float> = List(7) { 0f },
     val channelBalance: Float = 0f,
+    val playbackSpeed: Float = 1.0f,
     // Appearance
     val fontStyle: AppFontStyle = AppFontStyle.SYSTEM_DEFAULT,
     val reduceAnimation: Boolean = false,
@@ -70,10 +83,14 @@ data class AppSettings(
     val progressiveBlur: Boolean = true,
     val fullScreenCoverArt: Boolean = false,
     val fullScreenAlbumCover: Boolean = false,
+    val coverArt4x3: Boolean = false,
     val showTotalDuration: Boolean = false,
     val playerTheme: PlayerTheme = PlayerTheme.DEFAULT,
     val hideLyricsPreview: Boolean = false,
-    val blurUnfocusedLyrics: Boolean = true
+    val blurUnfocusedLyrics: Boolean = true,
+    // Home customization (Phase A)
+    val homeSectionOrder: List<HomeSectionId> = HomeSectionId.entries,
+    val hiddenHomeSections: Set<HomeSectionId> = emptySet()
 )
 
 @Immutable

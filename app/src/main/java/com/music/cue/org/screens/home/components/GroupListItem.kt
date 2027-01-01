@@ -3,9 +3,12 @@ package com.music.cue.org.screens.home.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,6 +33,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.music.cue.org.screens.home.GroupedItem
 import com.music.cue.org.screens.home.HomeTab
+import com.music.cue.org.ui.theme.AppleBlueDock
+import com.music.cue.org.utils.rememberHapticsManager
 
 @Composable
 fun GroupListItem(
@@ -41,11 +46,13 @@ fun GroupListItem(
     musicIconPainter: Painter,
     playlistIconPainter: Painter? = null,
     showDivider: Boolean = true,
+    onTogglePin: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val haptics = rememberHapticsManager()
     val thumbPx = with(density) { 48.dp.roundToPx() }
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val dividerColor = if (isDark) {
@@ -58,7 +65,10 @@ fun GroupListItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
+                .clickable {
+                    haptics.tap()
+                    onClick()
+                }
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -79,14 +89,15 @@ fun GroupListItem(
                 else -> musicIconPainter
             }
 
+            val artShape = if (tab == HomeTab.Artists) CircleShape else RoundedCornerShape(8.dp)
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(artShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
-                if (item.artworkUri != null && tab == HomeTab.Albums) {
+                if (item.artworkUri != null && (tab == HomeTab.Albums || tab == HomeTab.Playlists || tab == HomeTab.Artists)) {
                     val imageRequest = remember(item.artworkUri, thumbPx) {
                         ImageRequest.Builder(context)
                             .data(item.artworkUri)
@@ -97,6 +108,8 @@ fun GroupListItem(
                     AsyncImage(
                         model = imageRequest,
                         contentDescription = null,
+                        placeholder = iconPainter,
+                        error = iconPainter,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
                     )
@@ -112,17 +125,34 @@ fun GroupListItem(
             Spacer(modifier = Modifier.width(16.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val subtitleText = if (item.subtitle.isNotBlank()) {
-                    "${item.songCount} songs • ${item.subtitle}"
-                } else {
-                    "${item.songCount} songs"
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (item.isPinned && tab == HomeTab.Playlists) {
+                        Icon(
+                            imageVector = Icons.Default.PushPin,
+                            contentDescription = "Pinned",
+                            tint = AppleBlueDock,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .padding(end = 4.dp)
+                        )
+                    }
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+                val subtitleText = buildString {
+                    append("${item.songCount} songs")
+                    if (tab == HomeTab.Albums && item.year > 0) {
+                        append(" • ${item.year}")
+                    }
+                    if (item.subtitle.isNotBlank()) {
+                        append(" • ${item.subtitle}")
+                    }
                 }
                 Text(
                     text = subtitleText,
@@ -133,8 +163,28 @@ fun GroupListItem(
                 )
             }
 
+            if (onTogglePin != null) {
+                IconButton(
+                    onClick = {
+                        haptics.tap()
+                        onTogglePin()
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (item.isPinned) Icons.Default.PushPin else Icons.Outlined.PushPin,
+                        contentDescription = if (item.isPinned) "Unpin playlist" else "Pin playlist",
+                        tint = if (item.isPinned) AppleBlueDock else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             if (onDelete != null) {
-                IconButton(onClick = onDelete) {
+                IconButton(
+                    onClick = {
+                        haptics.tap()
+                        onDelete()
+                    }
+                ) {
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = "Delete playlist",

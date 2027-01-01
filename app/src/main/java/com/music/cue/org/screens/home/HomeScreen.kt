@@ -2,28 +2,50 @@ package com.music.cue.org.screens.home
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -32,15 +54,50 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.music.cue.org.data.Song
 import com.music.cue.org.repos.SongRepos
 import com.music.cue.org.screens.home.components.GroupListItem
 import com.music.cue.org.screens.home.components.SongListItem
 import com.music.cue.org.ui.components.DockLayoutDefaults
 import com.music.cue.org.ui.components.LiquidGlassSurface
 import com.music.cue.org.ui.components.NavigationBar
+import com.music.cue.org.ui.theme.AppleBlueDock
 import com.music.cue.org.ui.theme.CueIcons
+import com.music.cue.org.ui.theme.rememberArtworkAccentTint
+import com.music.cue.org.utils.LocalAppSettings
 import com.music.cue.org.utils.UserPrefs
+import com.music.cue.org.utils.rememberHapticsManager
 import kotlinx.coroutines.launch
+
+private enum class GroupSortMode(val label: String) {
+    Name("Name"),
+    SongCount("Track Count"),
+    Year("Release Year")
+}
+
+private enum class ShowAllMode {
+    None, Playlists, Albums
+}
+
+private val MULTI_ARTIST_SPLIT_REGEX = Regex(
+    "\\s*(?:,|;|&|\\bfeat\\.?\\b|\\bft\\.?\\b)\\s*",
+    RegexOption.IGNORE_CASE
+)
+
+private fun splitDistinctArtists(rawArtist: String): List<String> {
+    if (rawArtist.isBlank()) return emptyList()
+    val seen = mutableSetOf<String>()
+    val result = mutableListOf<String>()
+    MULTI_ARTIST_SPLIT_REGEX.split(rawArtist).forEach { part ->
+        val cleaned = part.trim()
+        if (cleaned.isNotEmpty() && seen.add(cleaned.lowercase())) {
+            result.add(cleaned)
+        }
+    }
+    return result
+}
 
 @Composable
 fun HomeScreen(
@@ -59,6 +116,7 @@ fun HomeScreen(
     val foldersTab by viewModel.foldersTab.collectAsState()
     val playlistsTab by viewModel.playlistsTab.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
+    val sortOrder by viewModel.sortOrder.collectAsState()
 
     val selectedGroup by viewModel.selectedGroup.collectAsState()
     val selectedTab by viewModel.selectedTab.collectAsState()
@@ -69,13 +127,42 @@ fun HomeScreen(
     val selectedSong by viewModel.selectedSong.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
 
+    val haptics = rememberHapticsManager()
     var showPlaylistDialog by remember { mutableStateOf(false) }
+    var showAllMode by remember { mutableStateOf(ShowAllMode.None) }
+    var isGridView by remember { mutableStateOf(false) }
+    var groupSortMode by remember { mutableStateOf(GroupSortMode.Name) }
+    var showAllSortMenu by remember { mutableStateOf(false) }
+    var showDetailSortMenu by remember { mutableStateOf(false) }
+    var multiArtistPickerChoices by remember { mutableStateOf<List<String>?>(null) }
 
     val tabs = remember { HomeTab.entries }
     val pagerState = rememberPagerState(initialPage = tabs.indexOf(selectedTab).coerceAtLeast(0)) { tabs.size }
 
-    val tabStates = remember { List(tabs.size) { androidx.compose.foundation.lazy.LazyListState() } }
+    val tabStates = remember { List(tabs.size) { LazyListState() } }
+    val showAllListState = remember { LazyListState() }
+    val showAllGridState = rememberLazyGridState()
+    val detailListState = remember { LazyListState() }
     val coroutineScope = rememberCoroutineScope()
+
+    // Scroll active Library list/grid smoothly back to top when Library tab is re-tapped
+    LaunchedEffect(viewModel) {
+        viewModel.scrollToTopEvents.collect { tab ->
+            if (tab == MainTab.Library) {
+                when {
+                    selectedGroup != null -> detailListState.animateScrollToItem(0)
+                    showAllMode != ShowAllMode.None -> {
+                        if (isGridView) {
+                            showAllGridState.animateScrollToItem(0)
+                        } else {
+                            showAllListState.animateScrollToItem(0)
+                        }
+                    }
+                    else -> tabStates.getOrNull(pagerState.currentPage)?.animateScrollToItem(0)
+                }
+            }
+        }
+    }
 
     LaunchedEffect(selectedTab) {
         val index = tabs.indexOf(selectedTab)
@@ -91,11 +178,13 @@ fun HomeScreen(
         }
     }
 
-    BackHandler(enabled = selectedGroup != null || isSelectionMode) {
-        viewModel.navigateBack()
+    BackHandler(enabled = selectedGroup != null || isSelectionMode || showAllMode != ShowAllMode.None) {
+        when {
+            isSelectionMode -> viewModel.clearSelection()
+            selectedGroup != null -> viewModel.navigateBack()
+            showAllMode != ShowAllMode.None -> showAllMode = ShowAllMode.None
+        }
     }
-
-    val currentListState = tabStates[pagerState.currentPage]
 
     val musicIconPainter = rememberVectorPainter(Icons.Default.MusicNote)
     val personIconPainter = rememberVectorPainter(Icons.Default.Person)
@@ -115,6 +204,15 @@ fun HomeScreen(
         DockLayoutDefaults.DockHeight + DockLayoutDefaults.DockBottomMargin + 12.dp
     }
 
+    val openArtistOrPicker: (Song) -> Unit = { song ->
+        val artists = splitDistinctArtists(song.artist)
+        when {
+            artists.size >= 2 -> multiArtistPickerChoices = artists
+            artists.size == 1 -> viewModel.openLibraryGroup(HomeTab.Artists, artists.first(), artists.first())
+            else -> viewModel.openLibraryGroup(HomeTab.Artists, song.artist, song.artist)
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             when {
@@ -126,8 +224,270 @@ fun HomeScreen(
                         onClose = { viewModel.clearSelection() }
                     )
                 }
+
+                showAllMode != ShowAllMode.None && selectedGroup == null -> {
+                    val isPlaylistsAll = showAllMode == ShowAllMode.Playlists
+                    val itemsRaw = if (isPlaylistsAll) playlistsTab else albumsTab
+                    val sortedItems = remember(itemsRaw, groupSortMode, isPlaylistsAll) {
+                        when (groupSortMode) {
+                            GroupSortMode.Name -> itemsRaw.sortedWith(
+                                if (isPlaylistsAll) {
+                                    compareByDescending<GroupedItem> { it.isPinned }.thenBy { it.name.lowercase() }
+                                } else {
+                                    compareBy { it.name.lowercase() }
+                                }
+                            )
+                            GroupSortMode.SongCount -> itemsRaw.sortedWith(
+                                if (isPlaylistsAll) {
+                                    compareByDescending<GroupedItem> { it.isPinned }.thenByDescending { it.songCount }
+                                } else {
+                                    compareByDescending { it.songCount }
+                                }
+                            )
+                            GroupSortMode.Year -> itemsRaw.sortedWith(
+                                compareByDescending<GroupedItem> { it.year }.thenBy { it.name.lowercase() }
+                            )
+                        }
+                    }
+
+                    Header(
+                        title = if (isPlaylistsAll) "All Playlists" else "All Albums",
+                        onBack = {
+                            haptics.tap()
+                            showAllMode = ShowAllMode.None
+                        }
+                    )
+                    LiquidGlassSearchPill(
+                        query = searchQuery,
+                        onQueryChange = { viewModel.updateSearchQuery(it) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                    // Single row: sort picker + item count + List/Grid toggle
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                                    .clickable {
+                                        haptics.tap()
+                                        showAllSortMenu = true
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Sort,
+                                    contentDescription = "Sort",
+                                    tint = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = groupSortMode.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showAllSortMenu,
+                                onDismissRequest = { showAllSortMenu = false }
+                            ) {
+                                val options = if (isPlaylistsAll) {
+                                    listOf(GroupSortMode.Name, GroupSortMode.SongCount)
+                                } else {
+                                    GroupSortMode.entries
+                                }
+                                options.forEach { mode ->
+                                    val prefix = if (groupSortMode == mode) "✓ " else ""
+                                    DropdownMenuItem(
+                                        text = { Text("$prefix${mode.label}") },
+                                        onClick = {
+                                            haptics.tap()
+                                            groupSortMode = mode
+                                            showAllSortMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "${sortedItems.size} ${if (isPlaylistsAll) "playlists" else "albums"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                haptics.tap()
+                                isGridView = !isGridView
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                                contentDescription = if (isGridView) "Switch to list view" else "Switch to grid view",
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    if (sortedItems.isEmpty()) {
+                        EmptyStateMessage(
+                            message = if (searchQuery.isNotBlank()) {
+                                "No results for \"${searchQuery.trim()}\""
+                            } else {
+                                "Nothing here yet."
+                            },
+                            bottomPadding = listBottomPadding
+                        )
+                    } else if (isGridView) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            state = showAllGridState,
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 6.dp,
+                                bottom = listBottomPadding
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            gridItems(
+                                items = sortedItems,
+                                key = { "grid_${it.key}" }
+                            ) { item ->
+                                GroupGridCard(
+                                    item = item,
+                                    isPlaylist = isPlaylistsAll,
+                                    musicIconPainter = musicIconPainter,
+                                    playlistIconPainter = playlistIconPainter,
+                                    onTogglePin = if (isPlaylistsAll) {
+                                        { viewModel.togglePinPlaylist(item.key) }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        haptics.tap()
+                                        viewModel.onGroupSelected(item.name, item.key)
+                                    }
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            state = showAllListState,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(bottom = listBottomPadding)
+                        ) {
+                            itemsIndexed(
+                                items = sortedItems,
+                                key = { _, item -> "all_${item.key}" },
+                                contentType = { _, _ -> "group_item" }
+                            ) { index, item ->
+                                GroupListItem(
+                                    index = index,
+                                    item = item,
+                                    tab = if (isPlaylistsAll) HomeTab.Playlists else HomeTab.Albums,
+                                    personIconPainter = personIconPainter,
+                                    folderIconPainter = folderIconPainter,
+                                    musicIconPainter = musicIconPainter,
+                                    playlistIconPainter = playlistIconPainter,
+                                    showDivider = index < sortedItems.lastIndex,
+                                    onTogglePin = if (isPlaylistsAll) {
+                                        { viewModel.togglePinPlaylist(item.key) }
+                                    } else {
+                                        null
+                                    },
+                                    onDelete = if (isPlaylistsAll) {
+                                        { viewModel.deletePlaylist(item.key) }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = { viewModel.onGroupSelected(item.name, item.key) }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 selectedGroup == null -> {
                     LibraryHeader(onOpenSettings = onOpenSettings)
+                    // Playlists / Albums / Artists quick filter chips + Show more directly under Library title
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            LibraryFilterChip(
+                                label = "Playlists",
+                                selected = selectedTab == HomeTab.Playlists,
+                                onClick = {
+                                    haptics.tap()
+                                    coroutineScope.launch {
+                                        pagerState.animateScrollToPage(tabs.indexOf(HomeTab.Playlists))
+                                    }
+                                }
+                            )
+                        }
+                        item {
+                            LibraryFilterChip(
+                                label = "Albums",
+                                selected = selectedTab == HomeTab.Albums,
+                                onClick = {
+                                    haptics.tap()
+                                    coroutineScope.launch {
+                                        pagerState.animateScrollToPage(tabs.indexOf(HomeTab.Albums))
+                                    }
+                                }
+                            )
+                        }
+                        item {
+                            LibraryFilterChip(
+                                label = "Artists",
+                                selected = selectedTab == HomeTab.Artists,
+                                onClick = {
+                                    haptics.tap()
+                                    coroutineScope.launch {
+                                        pagerState.animateScrollToPage(tabs.indexOf(HomeTab.Artists))
+                                    }
+                                }
+                            )
+                        }
+                        item {
+                            LibraryFilterChip(
+                                label = "Show all Playlists",
+                                selected = false,
+                                onClick = {
+                                    haptics.tap()
+                                    groupSortMode = GroupSortMode.Name
+                                    showAllMode = ShowAllMode.Playlists
+                                }
+                            )
+                        }
+                        item {
+                            LibraryFilterChip(
+                                label = "Show all Albums",
+                                selected = false,
+                                onClick = {
+                                    haptics.tap()
+                                    groupSortMode = GroupSortMode.Name
+                                    showAllMode = ShowAllMode.Albums
+                                }
+                            )
+                        }
+                    }
                     LiquidGlassSearchPill(
                         query = searchQuery,
                         onQueryChange = { viewModel.updateSearchQuery(it) },
@@ -138,33 +498,100 @@ fun HomeScreen(
                     NavigationBar(
                         selectedTab = selectedTab,
                         onTabSelected = { tab ->
+                            haptics.tap()
                             coroutineScope.launch {
                                 pagerState.animateScrollToPage(tabs.indexOf(tab))
                             }
                         }
                     )
                 }
+
                 else -> {
-                    val appSettings = com.music.cue.org.utils.LocalAppSettings.current
+                    val appSettings = LocalAppSettings.current
                     val groupArt = songs.firstOrNull { it.albumArtUri != null }?.albumArtUri
-                    if (appSettings.fullScreenAlbumCover && groupArt != null) {
+                    val ambientTint = rememberArtworkAccentTint(
+                        artworkUri = groupArt,
+                        fallback = MaterialTheme.colorScheme.primary
+                    )
+                    val isArtistPage = selectedTab == HomeTab.Artists
+
+                    if (isArtistPage) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.0f to ambientTint.copy(alpha = 0.30f),
+                                        1.0f to MaterialTheme.colorScheme.background
+                                    )
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Header(title = "", onBack = { viewModel.navigateBack() })
+                            Box(
+                                modifier = Modifier
+                                    .size(116.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (groupArt != null) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(LocalContext.current)
+                                            .data(groupArt)
+                                            .crossfade(true)
+                                            .size(320, 320)
+                                            .build(),
+                                        contentDescription = selectedGroup,
+                                        placeholder = personIconPainter,
+                                        error = personIconPainter,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        painter = personIconPainter,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(56.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = selectedGroup.orEmpty(),
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 24.dp)
+                            )
+                            Text(
+                                text = "${songs.size} songs",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    } else if (appSettings.fullScreenAlbumCover && groupArt != null) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(160.dp)
                         ) {
-                            coil.compose.AsyncImage(
+                            AsyncImage(
                                 model = groupArt,
                                 contentDescription = null,
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .background(
-                                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                                            0.0f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.25f),
+                                        Brush.verticalGradient(
+                                            0.0f to Color.Black.copy(alpha = 0.25f),
                                             1.0f to MaterialTheme.colorScheme.background
                                         )
                                     )
@@ -172,7 +599,18 @@ fun HomeScreen(
                             Header(title = selectedGroup ?: "", onBack = { viewModel.navigateBack() })
                         }
                     } else {
-                        Header(title = selectedGroup ?: "", onBack = { viewModel.navigateBack() })
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.0f to ambientTint.copy(alpha = 0.28f),
+                                        1.0f to MaterialTheme.colorScheme.background
+                                    )
+                                )
+                        ) {
+                            Header(title = selectedGroup ?: "", onBack = { viewModel.navigateBack() })
+                        }
                     }
                     LiquidGlassSearchPill(
                         query = searchQuery,
@@ -181,194 +619,281 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
                     )
+                    // Detail page single-row controls: sort picker + count + Add to Queue
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box {
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                                    .clickable {
+                                        haptics.tap()
+                                        showDetailSortMenu = true
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Sort,
+                                    contentDescription = "Sort",
+                                    tint = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = sortOrder.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showDetailSortMenu,
+                                onDismissRequest = { showDetailSortMenu = false }
+                            ) {
+                                SortOrder.entries.forEach { order ->
+                                    val prefix = if (sortOrder == order) "✓ " else ""
+                                    DropdownMenuItem(
+                                        text = { Text("$prefix${order.label}") },
+                                        onClick = {
+                                            haptics.tap()
+                                            showDetailSortMenu = false
+                                            viewModel.setSortOrder(order)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "${songs.size} tracks",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (songs.isNotEmpty()) {
+                            TextButton(
+                                onClick = {
+                                    haptics.tap()
+                                    viewModel.addToQueue(songs)
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Add to Queue", fontSize = 12.sp)
+                            }
+                        }
+                    }
                 }
             }
 
-            if (selectedGroup == null) {
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.weight(1f),
-                    beyondViewportPageCount = 1,
-                    userScrollEnabled = !isSelectionMode
-                ) { pageIndex ->
-                    val currentTab = tabs[pageIndex]
-                    val pageIsEmpty = when (currentTab) {
-                        HomeTab.Songs -> songsTab.isEmpty()
-                        HomeTab.Folders -> foldersTab.isEmpty()
-                        HomeTab.Playlists -> playlistsTab.isEmpty()
-                        HomeTab.Albums -> albumsTab.isEmpty()
-                        HomeTab.Artists -> artistsTab.isEmpty()
-                    }
+            if (showAllMode == ShowAllMode.None || selectedGroup != null) {
+                if (selectedGroup == null) {
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.weight(1f),
+                        beyondViewportPageCount = 1,
+                        userScrollEnabled = !isSelectionMode
+                    ) { pageIndex ->
+                        val currentTab = tabs[pageIndex]
+                        val pageIsEmpty = when (currentTab) {
+                            HomeTab.Songs -> songsTab.isEmpty()
+                            HomeTab.Folders -> foldersTab.isEmpty()
+                            HomeTab.Playlists -> playlistsTab.isEmpty()
+                            HomeTab.Albums -> albumsTab.isEmpty()
+                            HomeTab.Artists -> artistsTab.isEmpty()
+                        }
 
-                    when {
-                        searchQuery.isNotBlank() && pageIsEmpty -> {
-                            EmptyStateMessage(
-                                message = "No results for \"${searchQuery.trim()}\"",
-                                bottomPadding = listBottomPadding
-                            )
-                        }
-                        currentTab == HomeTab.Playlists && playlistsTab.isEmpty() -> {
-                            EmptyStateMessage(
-                                message = "No playlists yet.\nLong-press songs in Songs or Folders to create one.",
-                                bottomPadding = listBottomPadding
-                            )
-                        }
-                        else -> {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                state = tabStates[pageIndex],
-                                contentPadding = PaddingValues(bottom = listBottomPadding)
-                            ) {
-                                when (currentTab) {
-                                    HomeTab.Songs -> {
-                                        itemsIndexed(
-                                            items = songsTab,
-                                            key = { _, song -> song.id },
-                                            contentType = { _, _ -> "song_item" }
-                                        ) { index, song ->
-                                            SongListItem(
-                                                index = index,
-                                                song = song,
-                                                isPlaying = song.id == selectedSong?.id && isPlaying,
-                                                musicIconPainter = musicIconPainter,
-                                                isSelectionMode = isSelectionMode,
-                                                isSelected = song.id in selectedSongIds,
-                                                showDivider = index < songsTab.lastIndex,
-                                                onLongClick = { viewModel.enterSelectionMode(song.id) },
-                                                onClick = {
-                                                    if (isSelectionMode) {
-                                                        viewModel.toggleSongSelection(song.id)
-                                                    } else {
-                                                        viewModel.onSongSelected(song, customQueue = songsTab, sourceLabel = "Library")
-                                                        onSongClick()
+                        when {
+                            searchQuery.isNotBlank() && pageIsEmpty -> {
+                                EmptyStateMessage(
+                                    message = "No results for \"${searchQuery.trim()}\"",
+                                    bottomPadding = listBottomPadding
+                                )
+                            }
+                            currentTab == HomeTab.Playlists && playlistsTab.isEmpty() -> {
+                                EmptyStateMessage(
+                                    message = "No playlists yet.\nLong-press songs in Songs or Folders to create one.",
+                                    bottomPadding = listBottomPadding
+                                )
+                            }
+                            else -> {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    state = tabStates[pageIndex],
+                                    contentPadding = PaddingValues(bottom = listBottomPadding)
+                                ) {
+                                    when (currentTab) {
+                                        HomeTab.Songs -> {
+                                            itemsIndexed(
+                                                items = songsTab,
+                                                key = { _, song -> song.id },
+                                                contentType = { _, _ -> "song_item" }
+                                            ) { index, song ->
+                                                SongListItem(
+                                                    index = index,
+                                                    song = song,
+                                                    isPlaying = song.id == selectedSong?.id && isPlaying,
+                                                    musicIconPainter = musicIconPainter,
+                                                    isSelectionMode = isSelectionMode,
+                                                    isSelected = song.id in selectedSongIds,
+                                                    showDivider = index < songsTab.lastIndex,
+                                                    onLongClick = { viewModel.enterSelectionMode(song.id) },
+                                                    onAddToQueue = { viewModel.addToQueue(listOf(song)) },
+                                                    onViewArtist = { openArtistOrPicker(song) },
+                                                    onClick = {
+                                                        if (isSelectionMode) {
+                                                            viewModel.toggleSongSelection(song.id)
+                                                        } else {
+                                                            viewModel.onSongSelected(song, customQueue = songsTab, sourceLabel = "Library")
+                                                            onSongClick()
+                                                        }
                                                     }
-                                                }
-                                            )
+                                                )
+                                            }
                                         }
-                                    }
-                                    HomeTab.Folders -> {
-                                        itemsIndexed(
-                                            items = foldersTab,
-                                            key = { _, item -> item.key },
-                                            contentType = { _, _ -> "group_item" }
-                                        ) { index, item ->
-                                            GroupListItem(
-                                                index = index,
-                                                item = item,
-                                                tab = currentTab,
-                                                personIconPainter = personIconPainter,
-                                                folderIconPainter = folderIconPainter,
-                                                musicIconPainter = musicIconPainter,
-                                                showDivider = index < foldersTab.lastIndex,
-                                                onClick = { viewModel.onGroupSelected(item.name, item.key) }
-                                            )
+                                        HomeTab.Folders -> {
+                                            itemsIndexed(
+                                                items = foldersTab,
+                                                key = { _, item -> item.key },
+                                                contentType = { _, _ -> "group_item" }
+                                            ) { index, item ->
+                                                GroupListItem(
+                                                    index = index,
+                                                    item = item,
+                                                    tab = currentTab,
+                                                    personIconPainter = personIconPainter,
+                                                    folderIconPainter = folderIconPainter,
+                                                    musicIconPainter = musicIconPainter,
+                                                    showDivider = index < foldersTab.lastIndex,
+                                                    onClick = { viewModel.onGroupSelected(item.name, item.key) }
+                                                )
+                                            }
                                         }
-                                    }
-                                    HomeTab.Playlists -> {
-                                        itemsIndexed(
-                                            items = playlistsTab,
-                                            key = { _, item -> item.key },
-                                            contentType = { _, _ -> "group_item" }
-                                        ) { index, item ->
-                                            GroupListItem(
-                                                index = index,
-                                                item = item,
-                                                tab = currentTab,
-                                                personIconPainter = personIconPainter,
-                                                folderIconPainter = folderIconPainter,
-                                                musicIconPainter = musicIconPainter,
-                                                playlistIconPainter = playlistIconPainter,
-                                                showDivider = index < playlistsTab.lastIndex,
-                                                onDelete = { viewModel.deletePlaylist(item.key) },
-                                                onClick = { viewModel.onGroupSelected(item.name, item.key) }
-                                            )
+                                        HomeTab.Playlists -> {
+                                            itemsIndexed(
+                                                items = playlistsTab,
+                                                key = { _, item -> item.key },
+                                                contentType = { _, _ -> "group_item" }
+                                            ) { index, item ->
+                                                GroupListItem(
+                                                    index = index,
+                                                    item = item,
+                                                    tab = currentTab,
+                                                    personIconPainter = personIconPainter,
+                                                    folderIconPainter = folderIconPainter,
+                                                    musicIconPainter = musicIconPainter,
+                                                    playlistIconPainter = playlistIconPainter,
+                                                    showDivider = index < playlistsTab.lastIndex,
+                                                    onTogglePin = { viewModel.togglePinPlaylist(item.key) },
+                                                    onDelete = { viewModel.deletePlaylist(item.key) },
+                                                    onClick = { viewModel.onGroupSelected(item.name, item.key) }
+                                                )
+                                            }
                                         }
-                                    }
-                                    HomeTab.Albums -> {
-                                        itemsIndexed(
-                                            items = albumsTab,
-                                            key = { _, item -> item.key },
-                                            contentType = { _, _ -> "group_item" }
-                                        ) { index, item ->
-                                            GroupListItem(
-                                                index = index,
-                                                item = item,
-                                                tab = currentTab,
-                                                personIconPainter = personIconPainter,
-                                                folderIconPainter = folderIconPainter,
-                                                musicIconPainter = musicIconPainter,
-                                                showDivider = index < albumsTab.lastIndex,
-                                                onClick = { viewModel.onGroupSelected(item.name, item.key) }
-                                            )
+                                        HomeTab.Albums -> {
+                                            itemsIndexed(
+                                                items = albumsTab,
+                                                key = { _, item -> item.key },
+                                                contentType = { _, _ -> "group_item" }
+                                            ) { index, item ->
+                                                GroupListItem(
+                                                    index = index,
+                                                    item = item,
+                                                    tab = currentTab,
+                                                    personIconPainter = personIconPainter,
+                                                    folderIconPainter = folderIconPainter,
+                                                    musicIconPainter = musicIconPainter,
+                                                    showDivider = index < albumsTab.lastIndex,
+                                                    onClick = { viewModel.onGroupSelected(item.name, item.key) }
+                                                )
+                                            }
                                         }
-                                    }
-                                    HomeTab.Artists -> {
-                                        itemsIndexed(
-                                            items = artistsTab,
-                                            key = { _, item -> item.key },
-                                            contentType = { _, _ -> "group_item" }
-                                        ) { index, item ->
-                                            GroupListItem(
-                                                index = index,
-                                                item = item,
-                                                tab = currentTab,
-                                                personIconPainter = personIconPainter,
-                                                folderIconPainter = folderIconPainter,
-                                                musicIconPainter = musicIconPainter,
-                                                showDivider = index < artistsTab.lastIndex,
-                                                onClick = { viewModel.onGroupSelected(item.name, item.key) }
-                                            )
+                                        HomeTab.Artists -> {
+                                            itemsIndexed(
+                                                items = artistsTab,
+                                                key = { _, item -> item.key },
+                                                contentType = { _, _ -> "group_item" }
+                                            ) { index, item ->
+                                                GroupListItem(
+                                                    index = index,
+                                                    item = item,
+                                                    tab = currentTab,
+                                                    personIconPainter = personIconPainter,
+                                                    folderIconPainter = folderIconPainter,
+                                                    musicIconPainter = musicIconPainter,
+                                                    showDivider = index < artistsTab.lastIndex,
+                                                    onClick = { viewModel.onGroupSelected(item.name, item.key) }
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            } else {
-                val canMultiSelect = selectedTab == HomeTab.Folders
-                if (searchQuery.isNotBlank() && songs.isEmpty()) {
-                    EmptyStateMessage(
-                        message = "No results for \"${searchQuery.trim()}\"",
-                        bottomPadding = listBottomPadding
-                    )
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        state = currentListState,
-                        contentPadding = PaddingValues(bottom = listBottomPadding)
-                    ) {
-                        itemsIndexed(
-                            items = songs,
-                            key = { _, song -> song.id },
-                            contentType = { _, _ -> "song_item" }
-                        ) { index, song ->
-                            SongListItem(
-                                index = index,
-                                song = song,
-                                isPlaying = song.id == selectedSong?.id && isPlaying,
-                                musicIconPainter = musicIconPainter,
-                                isSelectionMode = isSelectionMode,
-                                isSelected = song.id in selectedSongIds,
-                                showDivider = index < songs.lastIndex,
-                                onLongClick = if (canMultiSelect) {
-                                    { viewModel.enterSelectionMode(song.id) }
-                                } else {
-                                    null
-                                },
-                                onClick = {
-                                    if (isSelectionMode) {
-                                        viewModel.toggleSongSelection(song.id)
+                    val canMultiSelect = selectedTab == HomeTab.Folders
+                    val isPlaylistDetail = selectedTab == HomeTab.Playlists
+                    val currentPlaylistName = selectedGroup
+                    if (searchQuery.isNotBlank() && songs.isEmpty()) {
+                        EmptyStateMessage(
+                            message = "No results for \"${searchQuery.trim()}\"",
+                            bottomPadding = listBottomPadding
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            state = detailListState,
+                            contentPadding = PaddingValues(bottom = listBottomPadding)
+                        ) {
+                            itemsIndexed(
+                                items = songs,
+                                key = { _, song -> song.id },
+                                contentType = { _, _ -> "song_item" }
+                            ) { index, song ->
+                                SongListItem(
+                                    index = index,
+                                    song = song,
+                                    isPlaying = song.id == selectedSong?.id && isPlaying,
+                                    musicIconPainter = musicIconPainter,
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = song.id in selectedSongIds,
+                                    showDivider = index < songs.lastIndex,
+                                    onLongClick = if (canMultiSelect) {
+                                        { viewModel.enterSelectionMode(song.id) }
                                     } else {
-                                        viewModel.onSongSelected(
-                                            song,
-                                            customQueue = songs,
-                                            sourceLabel = selectedGroup ?: "Library"
-                                        )
-                                        onSongClick()
+                                        null
+                                    },
+                                    onAddToQueue = { viewModel.addToQueue(listOf(song)) },
+                                    onViewArtist = { openArtistOrPicker(song) },
+                                    onRemoveFromPlaylist = if (isPlaylistDetail && currentPlaylistName != null) {
+                                        { viewModel.removeSongFromPlaylist(currentPlaylistName, song.id) }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            viewModel.toggleSongSelection(song.id)
+                                        } else {
+                                            viewModel.onSongSelected(
+                                                song,
+                                                customQueue = songs,
+                                                sourceLabel = selectedGroup ?: "Library"
+                                            )
+                                            onSongClick()
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
@@ -408,6 +933,177 @@ fun HomeScreen(
                     showPlaylistDialog = false
                 }
             }
+        )
+    }
+
+    multiArtistPickerChoices?.let { artists ->
+        AlertDialog(
+            onDismissRequest = { multiArtistPickerChoices = null },
+            title = { Text("Choose Artist") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    artists.forEach { artistName ->
+                        TextButton(
+                            onClick = {
+                                haptics.tap()
+                                multiArtistPickerChoices = null
+                                viewModel.openLibraryGroup(HomeTab.Artists, artistName, artistName)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = artistName,
+                                modifier = Modifier.fillMaxWidth(),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { multiArtistPickerChoices = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun LibraryFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val bgColor = when {
+        selected -> AppleBlueDock
+        isDark -> Color.White.copy(alpha = 0.09f)
+        else -> Color.Black.copy(alpha = 0.06f)
+    }
+    val textColor = if (selected) Color.White else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f)
+    val borderColor = if (selected) {
+        AppleBlueDock.copy(alpha = 0.5f)
+    } else if (isDark) {
+        Color.White.copy(alpha = 0.12f)
+    } else {
+        Color.Black.copy(alpha = 0.08f)
+    }
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(bgColor)
+            .border(0.75.dp, borderColor, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = textColor,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun GroupGridCard(
+    item: GroupedItem,
+    isPlaylist: Boolean,
+    musicIconPainter: androidx.compose.ui.graphics.painter.Painter,
+    playlistIconPainter: androidx.compose.ui.graphics.painter.Painter,
+    onTogglePin: (() -> Unit)?,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val haptics = rememberHapticsManager()
+    val fallback = if (isPlaylist) playlistIconPainter else musicIconPainter
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            if (item.artworkUri != null) {
+                AsyncImage(
+                    model = remember(item.artworkUri) {
+                        ImageRequest.Builder(context)
+                            .data(item.artworkUri)
+                            .crossfade(true)
+                            .size(360, 360)
+                            .build()
+                    },
+                    contentDescription = null,
+                    placeholder = fallback,
+                    error = fallback,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    painter = fallback,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(40.dp)
+                )
+            }
+
+            if (isPlaylist && onTogglePin != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .clickable {
+                            haptics.tap()
+                            onTogglePin()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (item.isPinned) Icons.Default.PushPin else Icons.Outlined.PushPin,
+                        contentDescription = if (item.isPinned) "Unpin" else "Pin",
+                        tint = if (item.isPinned) AppleBlueDock else Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = item.name,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        val sub = buildString {
+            append("${item.songCount} songs")
+            if (!isPlaylist && item.year > 0) {
+                append(" • ${item.year}")
+            }
+        }
+        Text(
+            text = sub,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -462,8 +1158,9 @@ private fun LiquidGlassSearchPill(
 ) {
     LiquidGlassSurface(
         modifier = modifier.height(44.dp),
-        shape = androidx.compose.foundation.shape.CircleShape,
-        shadowElevation = 2.dp
+        shape = CircleShape,
+        shadowElevation = 2.dp,
+        useBackdropBlur = true
     ) {
         Row(
             modifier = Modifier

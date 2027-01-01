@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -54,7 +56,7 @@ import com.music.cue.org.data.Song
 import com.music.cue.org.screens.home.GroupedItem
 import com.music.cue.org.screens.home.HomeTab
 import com.music.cue.org.screens.home.components.GroupListItem
-import com.music.cue.org.ui.components.liquidGlass
+import com.music.cue.org.ui.components.hazeGlassPill
 
 @Composable
 fun PlaylistsHubScreen(
@@ -66,7 +68,9 @@ fun PlaylistsHubScreen(
     onOpenPlaylist: (HomeTab, String, String) -> Unit,
     onCreatePlaylist: (String) -> Boolean,
     onDeletePlaylist: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onTogglePinPlaylist: ((String) -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState()
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     val musicIconPainter = rememberVectorPainter(Icons.Default.MusicNote)
@@ -78,6 +82,7 @@ fun PlaylistsHubScreen(
     val favoriteSongs = remember(allSongs, favoriteIds) { allSongs.filter { it.id in favoriteIds } }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
@@ -101,7 +106,11 @@ fun PlaylistsHubScreen(
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .liquidGlass(cornerRadius = 19.dp, shadowElevation = 4.dp)
+                        .hazeGlassPill(
+                            backdrop = com.music.cue.org.ui.components.LocalLiquidGlassBackdrop.current,
+                            cornerRadius = 19.dp,
+                            tintColor = Color(0xFF141418).copy(alpha = 0.28f)
+                        )
                         .clickable { showCreateDialog = true },
                     contentAlignment = Alignment.Center
                 ) {
@@ -200,6 +209,7 @@ fun PlaylistsHubScreen(
                     musicIconPainter = musicIconPainter,
                     playlistIconPainter = playlistIconPainter,
                     showDivider = index < playlists.lastIndex,
+                    onTogglePin = onTogglePinPlaylist?.let { cb -> { cb(item.key) } },
                     onDelete = { onDeletePlaylist(item.key) },
                     onClick = { onOpenPlaylist(HomeTab.Playlists, item.name, item.key) }
                 )

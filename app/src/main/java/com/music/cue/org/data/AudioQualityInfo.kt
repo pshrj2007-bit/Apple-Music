@@ -27,7 +27,12 @@ data class AudioQualityInfo(
     val replayGainAlbumDb: Double? = null,
     val replayGainTrackPeak: Double? = null,
     val r128TrackGainDb: Double? = null,
-    val replayGainSource: String? = null
+    val replayGainSource: String? = null,
+    val genre: String? = null,
+    val composer: String? = null,
+    val lyricist: String? = null,
+    val comment: String? = null,
+    val fileName: String? = null
 ) {
     /** Effective ReplayGain track gain aligned to -18 LUFS (or null if none). */
     fun effectiveReplayGainDb(): Double? {

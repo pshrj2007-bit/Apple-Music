@@ -13,9 +13,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -26,7 +30,9 @@ import androidx.compose.ui.unit.sp
 import com.music.cue.org.screens.home.ThemeMode
 import com.music.cue.org.utils.AppFontStyle
 import com.music.cue.org.utils.AppSettings
+import com.music.cue.org.utils.HomeSectionId
 import com.music.cue.org.utils.PlayerTheme
+import com.music.cue.org.utils.rememberHapticsManager
 
 @Composable
 fun AppearanceSettingsScreen(
@@ -170,6 +176,15 @@ fun AppearanceSettingsScreen(
                 )
                 SettingsInsetDivider()
                 SettingsToggleRow(
+                    title = "4:3 cover art",
+                    subtitle = "Displays Now Playing artwork in a slightly wider 4:3 frame",
+                    checked = settings.coverArt4x3,
+                    onCheckedChange = { enabled ->
+                        onUpdateSettings { it.copy(coverArt4x3 = enabled) }
+                    }
+                )
+                SettingsInsetDivider()
+                SettingsToggleRow(
                     title = "Show total duration",
                     subtitle = "Displays total track length (4:13) instead of remaining (-3:58)",
                     checked = settings.showTotalDuration,
@@ -228,6 +243,95 @@ fun AppearanceSettingsScreen(
                     value = "Offline",
                     subtitle = "Embedded tags · Local .lrc files (online fetchers like LRCLIB and Genius are disabled in offline mode)"
                 )
+            }
+        }
+
+        // Home your way
+        item {
+            val haptics = rememberHapticsManager()
+            val orderedSections = settings.homeSectionOrder.distinct() +
+                HomeSectionId.entries.filter { it !in settings.homeSectionOrder }
+            SettingsSectionLabel("Home your way")
+            SettingsGroupCard {
+                orderedSections.forEachIndexed { idx, section ->
+                    val isVisible = section !in settings.hiddenHomeSections
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = section.label,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = if (isVisible) "Visible on Home" else "Hidden",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (idx > 0) {
+                                    haptics.tap()
+                                    val mutable = orderedSections.toMutableList()
+                                    val item = mutable.removeAt(idx)
+                                    mutable.add(idx - 1, item)
+                                    onUpdateSettings { it.copy(homeSectionOrder = mutable) }
+                                }
+                            },
+                            enabled = idx > 0,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ArrowUpward,
+                                contentDescription = "Move up",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (idx < orderedSections.lastIndex) {
+                                    haptics.tap()
+                                    val mutable = orderedSections.toMutableList()
+                                    val item = mutable.removeAt(idx)
+                                    mutable.add(idx + 1, item)
+                                    onUpdateSettings { it.copy(homeSectionOrder = mutable) }
+                                }
+                            },
+                            enabled = idx < orderedSections.lastIndex,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ArrowDownward,
+                                contentDescription = "Move down",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Switch(
+                            checked = isVisible,
+                            onCheckedChange = { checked ->
+                                haptics.tap()
+                                onUpdateSettings { s ->
+                                    val updatedHidden = s.hiddenHomeSections.toMutableSet()
+                                    if (checked) {
+                                        updatedHidden.remove(section)
+                                    } else {
+                                        updatedHidden.add(section)
+                                    }
+                                    s.copy(hiddenHomeSections = updatedHidden)
+                                }
+                            }
+                        )
+                    }
+                    if (idx < orderedSections.lastIndex) {
+                        SettingsInsetDivider()
+                    }
+                }
             }
             Spacer(modifier = Modifier.height(16.dp))
         }

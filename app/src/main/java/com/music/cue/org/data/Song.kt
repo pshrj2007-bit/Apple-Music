@@ -17,5 +17,9 @@ data class Song(
     val isLossless: Boolean = false,
     val filePath: String = "",
     val dateAdded: Long = 0L,
-    val sizeBytes: Long = 0L
+    val sizeBytes: Long = 0L,
+    val albumArtist: String = "",
+    val year: Int = 0,
+    val trackNumber: Int = 0,
+    val discNumber: Int = 0
 )

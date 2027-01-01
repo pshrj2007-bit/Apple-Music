@@ -62,7 +62,11 @@ object AudioMetadataInspector {
             runCatching { extractor.release() }
         }
 
-        if (bitrateBps == null || sampleRateHz == null) {
+        var genre: String? = null
+        var composer: String? = null
+        var lyricist: String? = null
+
+        run {
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(context, uri)
@@ -81,6 +85,15 @@ object AudioMetadataInspector {
                         retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITS_PER_SAMPLE)?.toIntOrNull()
                     }.getOrNull()?.takeIf { it > 0 }
                 }
+                genre = runCatching {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)?.trim()
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+                composer = runCatching {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COMPOSER)?.trim()
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+                lyricist = runCatching {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_WRITER)?.trim()
+                }.getOrNull()?.takeIf { it.isNotBlank() }
             } catch (_: Exception) {
                 // Keep whatever values were retrieved
             } finally {
@@ -126,6 +139,7 @@ object AudioMetadataInspector {
             .removePrefix("/sdcard/")
             .trim('/')
             .takeIf { it.isNotBlank() }
+        val fileName = song.filePath.substringAfterLast('/').takeIf { it.isNotBlank() }
 
         return AudioQualityInfo(
             tier = tier,
@@ -144,7 +158,11 @@ object AudioMetadataInspector {
             replayGainAlbumDb = rgTags.albumGainDb,
             replayGainTrackPeak = rgTags.trackPeak,
             r128TrackGainDb = rgTags.r128TrackGainDb,
-            replayGainSource = rgTags.source
+            replayGainSource = rgTags.source,
+            genre = genre,
+            composer = composer,
+            lyricist = lyricist,
+            fileName = fileName
         )
     }
 

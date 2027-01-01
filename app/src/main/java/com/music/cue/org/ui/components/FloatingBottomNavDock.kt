@@ -114,6 +114,7 @@ fun FloatingBottomNavDock(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .hazeGlassCluster(spacing = 8.dp)
             .padding(horizontal = DockLayoutDefaults.DockHorizontalMargin)
             .padding(bottom = DockLayoutDefaults.DockBottomMargin)
     ) {
