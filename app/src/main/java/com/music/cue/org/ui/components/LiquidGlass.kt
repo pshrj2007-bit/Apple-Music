@@ -102,10 +102,18 @@ fun LiquidGlassBackdropLayer(
     blurRadius: Dp = 18.dp
 ) {
     val backdrop = LocalLiquidGlassBackdrop.current ?: return
+    val settings = com.music.cue.org.utils.LocalAppSettings.current
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    if (!settings.liquidGlassEnabled || settings.reduceDynamicBlur) return
+
+    val effectiveBlur = if (settings.betterGlassPerformance) {
+        (blurRadius * 0.55f).coerceAtLeast(6.dp)
+    } else {
+        blurRadius
+    }
 
     val density = LocalDensity.current
-    val blurRadiusPx = with(density) { blurRadius.toPx() }
+    val blurRadiusPx = with(density) { effectiveBlur.toPx() }
     val cachedBlurEffect = remember(blurRadiusPx) {
         if (blurRadiusPx > 0f) {
             android.graphics.RenderEffect.createBlurEffect(

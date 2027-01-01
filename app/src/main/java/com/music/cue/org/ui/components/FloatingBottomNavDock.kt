@@ -49,7 +49,9 @@ import com.music.cue.org.ui.theme.AppleBlueDock
 object DockLayoutDefaults {
     val DockHeight: Dp = 64.dp
     val DockBottomMargin: Dp = 10.dp
-    val MiniPlayerHeight: Dp = 64.dp
+    val DockHorizontalMargin: Dp = 16.dp
+    val MiniPlayerHeight: Dp = 50.dp
+    val MiniPlayerHorizontalMargin: Dp = 28.dp
     val MiniPlayerGapAboveDock: Dp = 8.dp
     val MiniPlayerBottomOffset: Dp = DockHeight + DockBottomMargin + MiniPlayerGapAboveDock
 

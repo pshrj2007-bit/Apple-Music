@@ -98,19 +98,19 @@ fun MiniPlayerContent(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val thumbPx = with(density) { 44.dp.roundToPx() }
+    val thumbPx = with(density) { 34.dp.roundToPx() }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(DockLayoutDefaults.MiniPlayerHeight)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(34.dp)
+                .clip(RoundedCornerShape(8.dp))
                 .background(Color.White.copy(alpha = 0.10f)),
             contentAlignment = Alignment.Center
         ) {
@@ -132,27 +132,33 @@ fun MiniPlayerContent(
                     imageVector = Icons.Default.MusicNote,
                     contentDescription = null,
                     tint = Color.White.copy(alpha = 0.8f),
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         Column(
             modifier = Modifier
                 .weight(1f)
                 .clipToBounds()
         ) {
-            MarqueeText(
+            Text(
                 text = song.title,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp
+                    fontSize = 13.5.sp,
+                    lineHeight = 15.sp
                 ),
-                color = Color.White
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = song.artist,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp
+                ),
                 color = Color.White.copy(alpha = 0.72f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -160,24 +166,24 @@ fun MiniPlayerContent(
         }
         IconButton(
             onClick = onTogglePlay,
-            modifier = Modifier.size(40.dp)
+            modifier = Modifier.size(34.dp)
         ) {
             Icon(
                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                 contentDescription = if (isPlaying) "Pause" else "Play",
                 tint = Color.White,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(23.dp)
             )
         }
         IconButton(
             onClick = onNext,
-            modifier = Modifier.size(40.dp)
+            modifier = Modifier.size(34.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.SkipNext,
                 contentDescription = "Next",
                 tint = Color.White,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
     }
@@ -209,6 +215,13 @@ fun PlayerPageContent(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val appSettings = LocalAppSettings.current
+    val haptic = LocalHapticFeedback.current
+    val maybeHaptic: () -> Unit = {
+        if (appSettings.hapticFeedback) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
 
     val artPauseScale by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0.90f,
@@ -222,17 +235,42 @@ fun PlayerPageContent(
     // Smooth ~310ms morph between Hero artwork view (0f) and Inline Lyrics view (1f)
     val lyricsMorph by animateFloatAsState(
         targetValue = if (isLyricsMode) 1f else 0f,
-        animationSpec = tween(durationMillis = 310, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (appSettings.reduceAnimation) 0 else 310, easing = FastOutSlowInEasing),
         label = "lyrics_morph"
     )
 
-    val activeLyricIndex = remember(lyrics, currentPosition) {
-        LrcParser.findActiveIndex(lyrics, currentPosition)
+    // ~100ms high-precision ticker active ONLY while Lyrics view is visible & playing
+    var liveLyricsPositionMs by remember(song.id) {
+        androidx.compose.runtime.mutableLongStateOf(currentPosition)
+    }
+    LaunchedEffect(currentPosition) {
+        liveLyricsPositionMs = currentPosition
+    }
+    LaunchedEffect(isLyricsMode, isPlaying, song.id) {
+        if (isLyricsMode && isPlaying) {
+            while (true) {
+                delay(100L)
+                liveLyricsPositionMs += 100L
+            }
+        }
+    }
+
+    val isSyncedLyrics = remember(lyrics) { LrcParser.isSynced(lyrics) }
+    val activeLyricIndex = remember(lyrics, liveLyricsPositionMs, isSyncedLyrics) {
+        if (isSyncedLyrics) LrcParser.findActiveIndex(lyrics, liveLyricsPositionMs) else -1
     }
     val lyricsListState = rememberLazyListState()
+    var autoScrollPausedUntilMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    LaunchedEffect(lyricsListState.isScrollInProgress) {
+        if (lyricsListState.isScrollInProgress) {
+            autoScrollPausedUntilMs = System.currentTimeMillis() + 3500L
+        }
+    }
     LaunchedEffect(activeLyricIndex, isLyricsMode) {
-        if (isLyricsMode && activeLyricIndex in lyrics.indices) {
-            lyricsListState.animateScrollToItem((activeLyricIndex - 1).coerceAtLeast(0))
+        if (isLyricsMode && isSyncedLyrics && activeLyricIndex in lyrics.indices) {
+            if (System.currentTimeMillis() >= autoScrollPausedUntilMs) {
+                lyricsListState.animateScrollToItem((activeLyricIndex - 1).coerceAtLeast(0))
+            }
         }
     }
 
@@ -291,7 +329,7 @@ fun PlayerPageContent(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "No local lyrics file found",
+                                text = "No embedded lyrics found",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = Color.White.copy(alpha = 0.60f)
@@ -309,12 +347,21 @@ fun PlayerPageContent(
                                 key = { idx, line -> "lyr_${idx}_${line.timestampMs}" },
                                 contentType = { _, _ -> "lyric_line" }
                             ) { idx, line ->
-                                val isActive = idx == activeLyricIndex
+                                val isActive = isSyncedLyrics && idx == activeLyricIndex
                                 val lineAlpha by animateFloatAsState(
-                                    targetValue = if (isActive) 1f else 0.42f,
-                                    animationSpec = tween(220),
+                                    targetValue = when {
+                                        !isSyncedLyrics -> 0.88f
+                                        isActive -> 1f
+                                        else -> 0.42f
+                                    },
+                                    animationSpec = tween(if (appSettings.reduceAnimation) 0 else 220),
                                     label = "lyric_line_alpha"
                                 )
+                                val shouldBlurUnfocused = isSyncedLyrics &&
+                                    !isActive &&
+                                    appSettings.blurUnfocusedLyrics &&
+                                    !appSettings.reduceDynamicBlur &&
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                                 Text(
                                     text = line.text,
                                     fontSize = if (isActive) 24.sp else 20.sp,
@@ -323,8 +370,20 @@ fun PlayerPageContent(
                                     color = Color.White,
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .then(
+                                            if (shouldBlurUnfocused) Modifier.blur(1.5.dp) else Modifier
+                                        )
                                         .graphicsLayer { alpha = lineAlpha }
-                                        .clickable { onSeek(line.timestampMs) }
+                                        .then(
+                                            if (line.timestampMs >= 0L) {
+                                                Modifier.clickable {
+                                                    maybeHaptic()
+                                                    onSeek(line.timestampMs)
+                                                }
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
                                 )
                             }
                         }
@@ -580,7 +639,11 @@ fun PlayerPageContent(
             }
 
             Text(
-                text = "-${formatTimeCompact(remainingMs)}",
+                text = if (appSettings.showTotalDuration) {
+                    formatTimeCompact(duration.coerceAtLeast(0L))
+                } else {
+                    "-${formatTimeCompact(remainingMs)}"
+                },
                 fontSize = 11.sp,
                 color = Color.White.copy(alpha = 0.58f),
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")

@@ -38,6 +38,8 @@ import com.music.cue.org.screens.home.HomeScreenViewModelFactory
 import com.music.cue.org.screens.home.HomeTab
 import com.music.cue.org.screens.home.MainTab
 import com.music.cue.org.screens.home.ThemeMode
+import com.music.cue.org.playback.PlaybackEngineState
+import com.music.cue.org.screens.settings.SettingsScreen
 import com.music.cue.org.screens.splash.SplashScreen
 import com.music.cue.org.screens.splash.SplashScreenViewModel
 import com.music.cue.org.ui.components.BottomChromeScrim
@@ -48,6 +50,7 @@ import com.music.cue.org.ui.components.LocalLiquidGlassBackdrop
 import com.music.cue.org.ui.components.liquidGlassBackdropSource
 import com.music.cue.org.ui.components.rememberLiquidGlassBackdrop
 import com.music.cue.org.ui.theme.CueTheme
+import com.music.cue.org.utils.LocalAppSettings
 import com.music.cue.org.utils.Permissions
 import com.music.cue.org.utils.UserPrefs
 
@@ -125,13 +128,20 @@ class MainActivity : ComponentActivity() {
                         val duration by homeScreenViewModel.duration.collectAsState()
                         val currentAudioQuality by homeScreenViewModel.currentAudioQuality.collectAsState()
                         val currentLyrics by homeScreenViewModel.currentLyrics.collectAsState()
+                        val appSettings by homeScreenViewModel.appSettings.collectAsState()
+                        val bitPerfectStatus by PlaybackEngineState.bitPerfectStatus.collectAsState()
+                        val outputRouteStatus by PlaybackEngineState.outputRouteStatus.collectAsState()
+                        var showSettings by remember { mutableStateOf(false) }
 
                         val hasMiniPlayer = selectedSong != null
                         val sharedBottomPadding = DockLayoutDefaults.listBottomPadding(hasMiniPlayer = hasMiniPlayer)
                         val backdrop = rememberLiquidGlassBackdrop()
                         val expandFractionState = remember { mutableFloatStateOf(0f) }
 
-                        CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdrop) {
+                        CompositionLocalProvider(
+                            LocalLiquidGlassBackdrop provides backdrop,
+                            LocalAppSettings provides appSettings
+                        ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -238,14 +248,16 @@ class MainActivity : ComponentActivity() {
                         }
 
                         // Subtle OLED bottom edge scrim behind floating dock and mini-player
-                        BottomChromeScrim(
-                            hasMiniPlayer = hasMiniPlayer,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .graphicsLayer {
-                                    alpha = (1f - expandFractionState.floatValue * 1.6f).coerceIn(0f, 1f)
-                                }
-                        )
+                        if (appSettings.progressiveBlur) {
+                            BottomChromeScrim(
+                                hasMiniPlayer = hasMiniPlayer,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .graphicsLayer {
+                                        alpha = (1f - expandFractionState.floatValue * 1.6f).coerceIn(0f, 1f)
+                                    }
+                            )
+                        }
 
                         // Floating 5-tab capsule Liquid Glass bottom navigation dock
                         FloatingBottomNavDock(
@@ -302,6 +314,18 @@ class MainActivity : ComponentActivity() {
                                 onGoToFolder = { s ->
                                     homeScreenViewModel.openLibraryGroup(HomeTab.Folders, s.folderName, s.folderPath)
                                 }
+                            )
+                        }
+
+                        if (showSettings) {
+                            SettingsScreen(
+                                settings = appSettings,
+                                themeMode = themeMode,
+                                bitPerfectStatus = bitPerfectStatus,
+                                outputRouteStatus = outputRouteStatus,
+                                onUpdateSettings = { homeScreenViewModel.updateAppSettings(it) },
+                                onSelectThemeMode = { homeScreenViewModel.setThemeMode(it) },
+                                onClose = { showSettings = false }
                             )
                         }
                         }

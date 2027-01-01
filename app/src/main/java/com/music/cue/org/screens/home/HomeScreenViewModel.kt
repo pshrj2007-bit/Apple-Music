@@ -15,7 +15,9 @@ import com.music.cue.org.data.AudioQualityInfo
 import com.music.cue.org.data.Song
 import com.music.cue.org.playback.PlaybackService
 import com.music.cue.org.repos.SongRepos
+import com.music.cue.org.utils.AppSettings
 import com.music.cue.org.utils.AudioMetadataInspector
+import com.music.cue.org.utils.EmbeddedLyricsReader
 import com.music.cue.org.utils.LrcParser
 import com.music.cue.org.utils.LyricLine
 import com.music.cue.org.utils.UserPrefs
@@ -84,6 +86,9 @@ class HomeScreenViewModel(
 
     private val _themeMode = MutableStateFlow(ThemeMode.fromKey(userPrefs.getThemeMode()))
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    private val _appSettings = MutableStateFlow(userPrefs.getAppSettings())
+    val appSettings: StateFlow<AppSettings> = _appSettings.asStateFlow()
 
     private val _sortOrder = MutableStateFlow(SortOrder.fromKey(userPrefs.getSortOrder()))
     val sortOrder: StateFlow<SortOrder> = _sortOrder.asStateFlow()
@@ -448,15 +453,24 @@ class HomeScreenViewModel(
         }
         if (cachedLyrics != null) {
             _currentLyrics.value = cachedLyrics
+        } else {
+            _currentLyrics.value = emptyList()
         }
 
         val ctx = appContext ?: return
+        val mediaMetaLyrics = runCatching {
+            val extras = mediaController?.mediaMetadata?.extras
+            extras?.getString("lyrics") ?: extras?.getString("LYRICS")
+        }.getOrNull()
+
         inspectSongJob = viewModelScope.launch(Dispatchers.IO) {
             val quality = cachedQuality ?: AudioMetadataInspector.inspect(ctx, song).also {
                 qualityCache[song.id] = it
             }
-            val lyrics = cachedLyrics ?: LrcParser.loadForAudioPath(song.filePath).also {
-                lyricsCache[song.id] = it
+            val lyrics = cachedLyrics ?: EmbeddedLyricsReader.loadLyrics(ctx, song, mediaMetaLyrics).also {
+                if (it.isNotEmpty()) {
+                    lyricsCache[song.id] = it
+                }
             }
             if (_selectedSong.value?.id == song.id) {
                 _currentAudioQuality.value = quality
@@ -760,8 +774,13 @@ class HomeScreenViewModel(
     }
 
     fun togglePlayPause() {
+        val service = PlaybackService.instance
         mediaController?.let {
-            if (it.isPlaying) it.pause() else it.play()
+            if (it.isPlaying) {
+                if (service != null) service.pauseWithOptionalFade() else it.pause()
+            } else {
+                if (service != null) service.resumeImmediately() else it.play()
+            }
         }
     }
 

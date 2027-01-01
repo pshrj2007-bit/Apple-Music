@@ -12,9 +12,11 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -46,7 +48,8 @@ fun HomeScreen(
     viewModel: HomeScreenViewModel = viewModel(
         factory = HomeScreenViewModelFactory(SongRepos(context), UserPrefs(context))
     ),
-    onSongClick: () -> Unit = {}
+    onSongClick: () -> Unit = {},
+    onOpenSettings: () -> Unit = {}
 ) {
     val songs by viewModel.songs.collectAsState()
     val songsTab by viewModel.songsTab.collectAsState()
@@ -381,17 +384,45 @@ fun HomeScreen(
 }
 
 @Composable
-private fun LibraryHeader() {
-    Text(
-        text = "Library",
-        fontSize = 33.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.5).sp,
-        color = MaterialTheme.colorScheme.onBackground,
+private fun LibraryHeader(onOpenSettings: () -> Unit = {}) {
+    var showMenu by remember { mutableStateOf(false) }
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp)
-    )
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Library",
+            fontSize = 33.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.5).sp,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.weight(1f)
+        )
+        Box {
+            IconButton(onClick = { showMenu = true }) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "Library menu",
+                    tint = MaterialTheme.colorScheme.onBackground
+                )
+            }
+            DropdownMenu(
+                expanded = showMenu,
+                onDismissRequest = { showMenu = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Settings") },
+                    leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                    onClick = {
+                        showMenu = false
+                        onOpenSettings()
+                    }
+                )
+            }
+        }
+    }
 }
 
 @Composable
