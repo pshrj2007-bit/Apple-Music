@@ -569,6 +569,7 @@ fun ExpandingPlayer(
                                 onResetLyricOffset = onResetLyricOffset,
                                 lyricsSourceLabel = lyricsSourceLabel,
                                 showLyricOffsetBar = showLyricOffsetBar,
+                                playbackSpeed = playbackSpeed,
                                 outputDeviceName = if (outputRouteStatus.isUsbDevice && outputRouteStatus.activeDeviceName.isNotBlank()) {
                                     outputRouteStatus.activeDeviceName
                                 } else {

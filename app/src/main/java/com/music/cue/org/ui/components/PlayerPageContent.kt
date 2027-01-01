@@ -409,7 +409,14 @@ fun PlayerPageContent(
         label = "lyrics_morph"
     )
 
-    // ~100ms high-precision ticker active ONLY while Lyrics view is visible & playing
+    // Speed-aware live position anchored strictly to Media3's currentPosition (zero drift at 0.5x–2.0x)
+    val safeSpeed = playbackSpeed.coerceIn(0.5f, 2.0f)
+    var anchorPositionMs by remember(song.id) {
+        androidx.compose.runtime.mutableLongStateOf(currentPosition)
+    }
+    var anchorElapsedMs by remember(song.id) {
+        androidx.compose.runtime.mutableLongStateOf(android.os.SystemClock.elapsedRealtime())
+    }
     var liveLyricsPositionMs by remember(song.id) {
         androidx.compose.runtime.mutableLongStateOf(currentPosition)
     }
@@ -419,41 +426,56 @@ fun PlayerPageContent(
     var pendingSeekUntilMs by remember(song.id) {
         androidx.compose.runtime.mutableLongStateOf(0L)
     }
+    var autoScrollPausedUntilMs by remember(song.id) { androidx.compose.runtime.mutableLongStateOf(0L) }
+    var seekScrollTrigger by remember(song.id) { androidx.compose.runtime.mutableIntStateOf(0) }
+
     val seekOptimistic: (Long) -> Unit = { targetMs ->
         val safe = targetMs.coerceAtLeast(0L)
+        val now = android.os.SystemClock.elapsedRealtime()
         pendingSeekTargetMs = safe
         pendingSeekUntilMs = System.currentTimeMillis() + 900L
+        anchorPositionMs = safe
+        anchorElapsedMs = now
         liveLyricsPositionMs = safe
+        autoScrollPausedUntilMs = 0L
+        seekScrollTrigger++
         onSeek(safe)
     }
-    LaunchedEffect(currentPosition) {
+    LaunchedEffect(currentPosition, song.id, isPlaying, safeSpeed) {
+        val now = android.os.SystemClock.elapsedRealtime()
         val target = pendingSeekTargetMs
         if (target != null && System.currentTimeMillis() < pendingSeekUntilMs) {
             if (kotlin.math.abs(currentPosition - target) <= 750L) {
                 pendingSeekTargetMs = null
+                anchorPositionMs = currentPosition
+                anchorElapsedMs = now
                 liveLyricsPositionMs = currentPosition
             }
         } else {
             pendingSeekTargetMs = null
+            anchorPositionMs = currentPosition
+            anchorElapsedMs = now
             liveLyricsPositionMs = currentPosition
         }
     }
-    LaunchedEffect(isLyricsMode, isPlaying, song.id) {
+    LaunchedEffect(isLyricsMode, isPlaying, song.id, safeSpeed) {
         if (isLyricsMode && isPlaying) {
             while (true) {
-                delay(100L)
-                liveLyricsPositionMs += 100L
+                delay(50L)
+                val deltaWallMs = (android.os.SystemClock.elapsedRealtime() - anchorElapsedMs).coerceAtLeast(0L)
+                liveLyricsPositionMs = (anchorPositionMs + (deltaWallMs * safeSpeed).toLong()).coerceAtLeast(0L)
             }
+        } else {
+            liveLyricsPositionMs = anchorPositionMs
         }
     }
 
     val isSyncedLyrics = remember(lyrics) { LrcParser.isSynced(lyrics) }
-    val activeLyricIndex = remember(lyrics, liveLyricsPositionMs, isSyncedLyrics, lyricOffsetMs) {
+    val activeLyricIndex = remember(lyrics, liveLyricsPositionMs, isSyncedLyrics, lyricOffsetMs, song.id) {
         if (isSyncedLyrics) LrcParser.findActiveIndex(lyrics, (liveLyricsPositionMs + lyricOffsetMs).coerceAtLeast(0L)) else -1
     }
     val lyricsListState = rememberLazyListState()
     var lyricsViewportHeightPx by remember { mutableFloatStateOf(0f) }
-    var autoScrollPausedUntilMs by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     LaunchedEffect(lyricsListState.isScrollInProgress) {
         if (lyricsListState.isScrollInProgress) {
             autoScrollPausedUntilMs = System.currentTimeMillis() + 3500L
@@ -461,12 +483,13 @@ fun PlayerPageContent(
             lastLyricsInteractionMs = System.currentTimeMillis()
         }
     }
-    LaunchedEffect(activeLyricIndex, isLyricsMode, lyricsViewportHeightPx) {
+    LaunchedEffect(activeLyricIndex, isLyricsMode, lyricsViewportHeightPx, seekScrollTrigger, song.id) {
         if (isLyricsMode && isSyncedLyrics && activeLyricIndex in lyrics.indices) {
-            if (System.currentTimeMillis() >= autoScrollPausedUntilMs) {
+            val isExplicitSeek = seekScrollTrigger > 0 && System.currentTimeMillis() < pendingSeekUntilMs
+            if (isExplicitSeek || System.currentTimeMillis() >= autoScrollPausedUntilMs) {
                 // Glide active line into the upper-third focal area
                 val upperThirdOffset = -(lyricsViewportHeightPx * 0.24f).toInt()
-                if (appSettings.reduceAnimation) {
+                if (appSettings.reduceAnimation || isExplicitSeek) {
                     lyricsListState.scrollToItem(index = activeLyricIndex, scrollOffset = upperThirdOffset)
                 } else {
                     lyricsListState.animateScrollToItem(index = activeLyricIndex, scrollOffset = upperThirdOffset)

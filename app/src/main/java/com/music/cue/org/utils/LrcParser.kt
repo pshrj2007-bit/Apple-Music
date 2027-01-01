@@ -56,16 +56,26 @@ object LrcParser {
         if (content.isBlank()) return emptyList()
         val normalized = content.removePrefix("\uFEFF")
 
+        // Pre-scan [offset:+/-ms] across the entire file so headers placed anywhere
+        // (top or bottom) apply uniformly to every line and inline word timestamp.
         var offsetMs = 0L
+        val lines = normalized.lines()
+        for (rawLine in lines) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) continue
+            OFFSET_REGEX.find(trimmed)?.let { offsetMatch ->
+                offsetMs = offsetMatch.groupValues[1].toLongOrNull() ?: offsetMs
+            }
+        }
+
         val syncedLines = mutableListOf<LyricLine>()
         val plainLines = mutableListOf<LyricLine>()
 
-        normalized.lineSequence().forEach { rawLine ->
+        lines.forEach { rawLine ->
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty()) return@forEach
 
-            OFFSET_REGEX.find(trimmed)?.let { offsetMatch ->
-                offsetMs = offsetMatch.groupValues[1].toLongOrNull() ?: offsetMs
+            if (OFFSET_REGEX.matches(trimmed)) {
                 return@forEach
             }
 
@@ -81,24 +91,29 @@ object LrcParser {
             val afterLastTag = trimmed.substring(matches.last().range.last + 1)
             val templateLine = buildLyricLine(0L, afterLastTag, offsetMs) ?: return@forEach
 
-            matches.forEach { match ->
-                val minutes = match.groupValues[1].toLongOrNull() ?: return@forEach
-                val seconds = match.groupValues[2].toLongOrNull() ?: return@forEach
-                val fractionRaw = match.groupValues.getOrNull(3).orEmpty()
-                val millis = when (fractionRaw.length) {
-                    0 -> 0L
-                    1 -> (fractionRaw.toLongOrNull() ?: 0L) * 100L
-                    2 -> (fractionRaw.toLongOrNull() ?: 0L) * 10L
-                    else -> fractionRaw.take(3).toLongOrNull() ?: 0L
-                }
-                val rawMs = minutes * 60_000L + seconds * 1_000L + millis
-                val shiftedMs = (rawMs - offsetMs).coerceAtLeast(0L)
-                val resolvedWords = if (templateLine.words.any { it.timestampMs < 0L }) {
-                    templateLine.words.map { w ->
-                        if (w.timestampMs < 0L) w.copy(timestampMs = shiftedMs) else w
+            val parsedTimestamps = matches.mapNotNull { match ->
+                parseTimestampMatchToMs(match)?.let { rawMs -> (rawMs - offsetMs).coerceAtLeast(0L) }
+            }
+            if (parsedTimestamps.isEmpty()) return@forEach
+
+            val firstLineTs = parsedTimestamps.first()
+            parsedTimestamps.forEachIndexed { occurrenceIdx, shiftedMs ->
+                val resolvedWords = when {
+                    templateLine.words.isEmpty() -> emptyList()
+                    occurrenceIdx == 0 -> {
+                        templateLine.words.map { w ->
+                            if (w.timestampMs < 0L) w.copy(timestampMs = shiftedMs) else w
+                        }.sortedBy { it.timestampMs }
                     }
-                } else {
-                    templateLine.words
+                    else -> {
+                        // For repeated multi-timestamp lines (e.g. [00:10.00][01:20.00]...),
+                        // shift each word by the delta from the first line timestamp.
+                        val delta = shiftedMs - firstLineTs
+                        templateLine.words.map { w ->
+                            val baseTs = if (w.timestampMs < 0L) firstLineTs else w.timestampMs
+                            w.copy(timestampMs = (baseTs + delta).coerceAtLeast(0L))
+                        }.sortedBy { it.timestampMs }
+                    }
                 }
                 syncedLines.add(templateLine.copy(timestampMs = shiftedMs, words = resolvedWords))
             }
@@ -109,6 +124,19 @@ object LrcParser {
         } else {
             plainLines
         }
+    }
+
+    private fun parseTimestampMatchToMs(match: MatchResult): Long? {
+        val minutes = match.groupValues[1].toLongOrNull() ?: return null
+        val seconds = match.groupValues[2].toLongOrNull() ?: return null
+        val fractionRaw = match.groupValues.getOrNull(3).orEmpty()
+        val millis = when (fractionRaw.length) {
+            0 -> 0L
+            1 -> (fractionRaw.toLongOrNull() ?: 0L) * 100L
+            2 -> (fractionRaw.toLongOrNull() ?: 0L) * 10L
+            else -> fractionRaw.take(3).toLongOrNull() ?: 0L
+        }
+        return minutes * 60_000L + seconds * 1_000L + millis
     }
 
     private fun parseInlineWords(rawText: String, offsetMs: Long): List<LyricWord> {
@@ -123,16 +151,7 @@ object LrcParser {
         }
         for (i in wordMatches.indices) {
             val match = wordMatches[i]
-            val minutes = match.groupValues[1].toLongOrNull() ?: continue
-            val seconds = match.groupValues[2].toLongOrNull() ?: continue
-            val fractionRaw = match.groupValues.getOrNull(3).orEmpty()
-            val millis = when (fractionRaw.length) {
-                0 -> 0L
-                1 -> (fractionRaw.toLongOrNull() ?: 0L) * 100L
-                2 -> (fractionRaw.toLongOrNull() ?: 0L) * 10L
-                else -> fractionRaw.take(3).toLongOrNull() ?: 0L
-            }
-            val rawMs = minutes * 60_000L + seconds * 1_000L + millis
+            val rawMs = parseTimestampMatchToMs(match) ?: continue
             val shiftedMs = (rawMs - offsetMs).coerceAtLeast(0L)
             val start = match.range.last + 1
             val end = if (i + 1 < wordMatches.size) wordMatches[i + 1].range.first else rawText.length
