@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,7 +43,6 @@ fun NavigationBar(
     ) {
         tabs.forEach { tab ->
             val isSelected = selectedTab == tab
-            val pillShape = RoundedCornerShape(50)
             val contentColor by animateColorAsState(
                 targetValue = if (isSelected) {
                     MaterialTheme.colorScheme.onPrimary
@@ -58,12 +57,11 @@ fun NavigationBar(
                     .then(
                         if (isSelected) {
                             Modifier
-                                .clip(pillShape)
+                                .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.primary)
                         } else {
                             Modifier.liquidGlass(
-                                cornerRadius = 50.dp,
-                                shape = pillShape,
+                                shape = CircleShape,
                                 shadowElevation = 0.dp,
                                 borderWidth = 0.75.dp,
                                 innerStrokeWidth = 0.5.dp,

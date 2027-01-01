@@ -201,6 +201,7 @@ fun HomeScreen(
                                                 musicIconPainter = musicIconPainter,
                                                 isSelectionMode = isSelectionMode,
                                                 isSelected = song.id in selectedSongIds,
+                                                showDivider = index < songsTab.lastIndex,
                                                 onLongClick = { viewModel.enterSelectionMode(song.id) },
                                                 onClick = {
                                                     if (isSelectionMode) {
@@ -226,6 +227,7 @@ fun HomeScreen(
                                                 personIconPainter = personIconPainter,
                                                 folderIconPainter = folderIconPainter,
                                                 musicIconPainter = musicIconPainter,
+                                                showDivider = index < foldersTab.lastIndex,
                                                 onClick = { viewModel.onGroupSelected(item.name, item.key) }
                                             )
                                         }
@@ -244,6 +246,7 @@ fun HomeScreen(
                                                 folderIconPainter = folderIconPainter,
                                                 musicIconPainter = musicIconPainter,
                                                 playlistIconPainter = playlistIconPainter,
+                                                showDivider = index < playlistsTab.lastIndex,
                                                 onDelete = { viewModel.deletePlaylist(item.key) },
                                                 onClick = { viewModel.onGroupSelected(item.name, item.key) }
                                             )
@@ -262,6 +265,7 @@ fun HomeScreen(
                                                 personIconPainter = personIconPainter,
                                                 folderIconPainter = folderIconPainter,
                                                 musicIconPainter = musicIconPainter,
+                                                showDivider = index < albumsTab.lastIndex,
                                                 onClick = { viewModel.onGroupSelected(item.name, item.key) }
                                             )
                                         }
@@ -279,6 +283,7 @@ fun HomeScreen(
                                                 personIconPainter = personIconPainter,
                                                 folderIconPainter = folderIconPainter,
                                                 musicIconPainter = musicIconPainter,
+                                                showDivider = index < artistsTab.lastIndex,
                                                 onClick = { viewModel.onGroupSelected(item.name, item.key) }
                                             )
                                         }
@@ -313,6 +318,7 @@ fun HomeScreen(
                                 musicIconPainter = musicIconPainter,
                                 isSelectionMode = isSelectionMode,
                                 isSelected = song.id in selectedSongIds,
+                                showDivider = index < songs.lastIndex,
                                 onLongClick = if (canMultiSelect) {
                                     { viewModel.enterSelectionMode(song.id) }
                                 } else {
@@ -396,7 +402,7 @@ private fun LiquidGlassSearchPill(
 ) {
     LiquidGlassSurface(
         modifier = modifier.height(44.dp),
-        cornerRadius = 22.dp,
+        shape = androidx.compose.foundation.shape.CircleShape,
         shadowElevation = 2.dp
     ) {
         Row(

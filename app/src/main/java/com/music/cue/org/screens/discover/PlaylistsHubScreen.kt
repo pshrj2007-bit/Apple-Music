@@ -188,7 +188,8 @@ fun PlaylistsHubScreen(
         } else {
             itemsIndexed(
                 items = playlists,
-                key = { _, item -> "hub_pl_${item.key}" }
+                key = { _, item -> "hub_pl_${item.key}" },
+                contentType = { _, _ -> "group_item" }
             ) { index, item ->
                 GroupListItem(
                     index = index,
@@ -198,6 +199,7 @@ fun PlaylistsHubScreen(
                     folderIconPainter = folderIconPainter,
                     musicIconPainter = musicIconPainter,
                     playlistIconPainter = playlistIconPainter,
+                    showDivider = index < playlists.lastIndex,
                     onDelete = { onDeletePlaylist(item.key) },
                     onClick = { onOpenPlaylist(HomeTab.Playlists, item.name, item.key) }
                 )

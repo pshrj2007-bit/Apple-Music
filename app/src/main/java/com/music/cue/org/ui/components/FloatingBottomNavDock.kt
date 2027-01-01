@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.GridView
@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -88,67 +89,95 @@ fun FloatingBottomNavDock(
             .padding(horizontal = 16.dp)
             .padding(bottom = DockLayoutDefaults.DockBottomMargin)
     ) {
-        val dockShape = RoundedCornerShape(32.dp)
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(DockLayoutDefaults.DockHeight)
-                .liquidGlass(
-                    cornerRadius = 32.dp,
-                    shape = dockShape,
-                    isDark = true,
-                    emphasized = true,
-                    shadowElevation = 14.dp,
-                    tintOverride = Color(0xFF0A0A0C).copy(alpha = 0.62f)
+                .shadow(
+                    elevation = 14.dp,
+                    shape = CircleShape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.50f),
+                    spotColor = Color.Black.copy(alpha = 0.68f)
                 )
-                .padding(horizontal = 6.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .clip(CircleShape)
         ) {
-            DockItems.forEach { item ->
-                val isSelected = selectedTab == item.tab
-                val tint by animateColorAsState(
-                    targetValue = if (isSelected) AppleBlueDock else Color.White.copy(alpha = 0.90f),
-                    label = "dock_item_tint"
-                )
-                val pillColor by animateColorAsState(
-                    targetValue = if (isSelected) {
-                        Color.White.copy(alpha = 0.14f)
-                    } else {
-                        Color.Transparent
-                    },
-                    label = "dock_item_pill"
-                )
+            // Live blurred backdrop slice (API 31+, no-op on API 24–30)
+            LiquidGlassBackdropLayer(
+                modifier = Modifier.matchParentSize(),
+                shape = CircleShape,
+                blurRadius = 20.dp
+            )
 
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(26.dp))
-                        .background(pillColor)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { onTabSelected(item.tab) }
-                        .padding(horizontal = 2.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = item.label,
-                        tint = tint,
-                        modifier = Modifier.size(22.dp)
+            // Frosted translucent tint + top-to-bottom specular rim border
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .liquidGlass(
+                        shape = CircleShape,
+                        isDark = true,
+                        emphasized = true,
+                        shadowElevation = 0.dp,
+                        borderWidth = 0.75.dp,
+                        innerStrokeWidth = 0.5.dp,
+                        tintOverride = Color(0xFF0A0A0D).copy(alpha = 0.36f)
                     )
-                    Text(
-                        text = item.label,
-                        color = tint,
-                        fontSize = 10.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        lineHeight = 12.sp
+            )
+
+            // Foreground tab items (never blurred)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                DockItems.forEach { item ->
+                    val isSelected = selectedTab == item.tab
+                    val tint by animateColorAsState(
+                        targetValue = if (isSelected) AppleBlueDock else Color.White.copy(alpha = 0.90f),
+                        label = "dock_item_tint"
                     )
+                    val pillColor by animateColorAsState(
+                        targetValue = if (isSelected) {
+                            Color.White.copy(alpha = 0.16f)
+                        } else {
+                            Color.Transparent
+                        },
+                        label = "dock_item_pill"
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(pillColor)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { onTabSelected(item.tab) }
+                            .padding(horizontal = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.label,
+                            tint = tint,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            text = item.label,
+                            color = tint,
+                            fontSize = 10.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 12.sp
+                        )
+                    }
                 }
             }
         }
@@ -173,8 +202,8 @@ fun BottomChromeScrim(
             .background(
                 Brush.verticalGradient(
                     0.0f to Color.Transparent,
-                    0.55f to bgColor.copy(alpha = 0.72f),
-                    1.0f to bgColor.copy(alpha = 0.96f)
+                    0.55f to bgColor.copy(alpha = 0.56f),
+                    1.0f to bgColor.copy(alpha = 0.88f)
                 )
             )
     )

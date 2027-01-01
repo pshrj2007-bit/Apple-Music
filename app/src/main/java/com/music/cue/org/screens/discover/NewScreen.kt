@@ -95,7 +95,11 @@ fun NewScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(recentAlbums, key = { "new_album_${it.key}" }) { album ->
+                    items(
+                        items = recentAlbums,
+                        key = { "new_album_${it.key}" },
+                        contentType = { "new_album_card" }
+                    ) { album ->
                         Column(
                             modifier = Modifier
                                 .width(152.dp)
@@ -170,13 +174,15 @@ fun NewScreen(
             val latest = recentlyAddedSongs.take(40)
             itemsIndexed(
                 items = latest,
-                key = { _, song -> "new_song_${song.id}" }
+                key = { _, song -> "new_song_${song.id}" },
+                contentType = { _, _ -> "song_item" }
             ) { index, song ->
                 SongListItem(
                     index = index,
                     song = song,
                     isPlaying = song.id == selectedSongId && isPlaying,
                     musicIconPainter = musicIconPainter,
+                    showDivider = index < latest.lastIndex,
                     onClick = { onSongClick(song, latest, "Recently Added") }
                 )
             }

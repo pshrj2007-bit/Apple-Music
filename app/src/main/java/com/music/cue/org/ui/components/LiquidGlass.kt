@@ -1,16 +1,25 @@
 package com.music.cue.org.ui.components
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -18,16 +27,126 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+
+/**
+ * Shared screen-level backdrop handle for live Liquid Glass refraction/blur.
+ *
+ * The scrolling content container records once per draw pass into [layer] and
+ * updates [originInRoot]. Glass capsules read both values strictly in the Draw
+ * phase to draw the shifted slice underneath translucent tints and specular
+ * rim borders — never blurring foreground text, icons, or artwork.
+ */
+@Stable
+class LiquidGlassBackdropState(
+    val layer: GraphicsLayer
+) {
+    var originInRoot by mutableStateOf(Offset.Zero)
+}
+
+@Composable
+fun rememberLiquidGlassBackdrop(): LiquidGlassBackdropState {
+    val layer = rememberGraphicsLayer()
+    return remember(layer) { LiquidGlassBackdropState(layer) }
+}
+
+val LocalLiquidGlassBackdrop = staticCompositionLocalOf<LiquidGlassBackdropState?> { null }
+
+/**
+ * Records this container's draw output into [backdrop] once per frame and draws
+ * it cleanly without double-drawing content.
+ *
+ * Only wrap the scrolling tab container — never wrap the floating dock or
+ * mini-player to avoid self-capture feedback loops.
+ */
+fun Modifier.liquidGlassBackdropSource(
+    backdrop: LiquidGlassBackdropState
+): Modifier = this
+    .onGloballyPositioned { coords ->
+        val pos = coords.positionInRoot()
+        if (backdrop.originInRoot != pos) {
+            backdrop.originInRoot = pos
+        }
+    }
+    .drawWithContent {
+        backdrop.layer.record {
+            this@drawWithContent.drawContent()
+        }
+        drawLayer(backdrop.layer)
+    }
+
+/**
+ * Draws the live blurred slice of [LocalLiquidGlassBackdrop] behind a glass
+ * capsule on API 31+, translating by (backdropOrigin - glassPos) in the Draw
+ * phase. Falls back cleanly (no-op) on API 24–30 so callers' translucent tint
+ * and specular rim border provide crisp frosted glass.
+ *
+ * Always place this composable *behind* foreground text/icons inside a Box so
+ * foreground content remains razor sharp and never receives RenderEffect blur.
+ */
+@Composable
+fun LiquidGlassBackdropLayer(
+    modifier: Modifier = Modifier,
+    shape: Shape = CircleShape,
+    blurRadius: Dp = 18.dp
+) {
+    val backdrop = LocalLiquidGlassBackdrop.current ?: return
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+
+    val density = LocalDensity.current
+    val blurRadiusPx = with(density) { blurRadius.toPx() }
+    val cachedBlurEffect = remember(blurRadiusPx) {
+        if (blurRadiusPx > 0f) {
+            android.graphics.RenderEffect.createBlurEffect(
+                blurRadiusPx,
+                blurRadiusPx,
+                android.graphics.Shader.TileMode.CLAMP
+            ).asComposeRenderEffect()
+        } else {
+            null
+        }
+    }
+    var glassPosInRoot by remember { mutableStateOf(Offset.Zero) }
+
+    Box(
+        modifier = modifier
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInRoot()
+                if (glassPosInRoot != pos) {
+                    glassPosInRoot = pos
+                }
+            }
+            .graphicsLayer {
+                this.shape = shape
+                clip = true
+                renderEffect = cachedBlurEffect
+            }
+            .drawBehind {
+                val offset = backdrop.originInRoot - glassPosInRoot
+                translate(left = offset.x, top = offset.y) {
+                    drawLayer(backdrop.layer)
+                }
+            }
+    )
+}
 
 /**
  * Styling tokens for pure-Compose Liquid Glass chrome.
  *
  * Uses layered translucent fills, specular highlight borders, inner hairline strokes,
- * and soft ambient shadows rather than Modifier.blur so foreground text, icons, and
- * artwork remain razor sharp on all API levels.
+ * and soft ambient shadows. On API 31+, pair with [LiquidGlassBackdropLayer] behind
+ * foreground content for real live backdrop blur.
  */
 @Immutable
 data class LiquidGlassColors(
@@ -44,49 +163,50 @@ data class LiquidGlassColors(
 
 object LiquidGlassDefaults {
     fun colors(isDark: Boolean, emphasized: Boolean = false): LiquidGlassColors {
+        val supportsLiveBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         return if (isDark) {
             if (emphasized) {
                 LiquidGlassColors(
-                    topFill = Color(0xFF2C2C2E).copy(alpha = 0.86f),
-                    bottomFill = Color(0xFF1C1C1E).copy(alpha = 0.90f),
-                    sheenTop = Color.White.copy(alpha = 0.14f),
-                    borderTop = Color.White.copy(alpha = 0.36f),
-                    borderMid = Color.White.copy(alpha = 0.14f),
-                    borderBottom = Color.White.copy(alpha = 0.08f),
-                    innerStroke = Color.White.copy(alpha = 0.10f),
-                    ambientShadow = Color.Black.copy(alpha = 0.55f),
-                    spotShadow = Color.Black.copy(alpha = 0.70f)
+                    topFill = Color(0xFF28282C).copy(alpha = if (supportsLiveBlur) 0.56f else 0.84f),
+                    bottomFill = Color(0xFF161619).copy(alpha = if (supportsLiveBlur) 0.66f else 0.90f),
+                    sheenTop = Color.White.copy(alpha = 0.16f),
+                    borderTop = Color.White.copy(alpha = 0.34f),
+                    borderMid = Color.White.copy(alpha = 0.12f),
+                    borderBottom = Color.White.copy(alpha = 0.06f),
+                    innerStroke = Color.White.copy(alpha = 0.09f),
+                    ambientShadow = Color.Black.copy(alpha = 0.52f),
+                    spotShadow = Color.Black.copy(alpha = 0.68f)
                 )
             } else {
                 LiquidGlassColors(
-                    topFill = Color(0xFF222225).copy(alpha = 0.78f),
-                    bottomFill = Color(0xFF18181A).copy(alpha = 0.84f),
-                    sheenTop = Color.White.copy(alpha = 0.09f),
+                    topFill = Color(0xFF222225).copy(alpha = if (supportsLiveBlur) 0.50f else 0.78f),
+                    bottomFill = Color(0xFF18181A).copy(alpha = if (supportsLiveBlur) 0.60f else 0.84f),
+                    sheenTop = Color.White.copy(alpha = 0.11f),
                     borderTop = Color.White.copy(alpha = 0.26f),
                     borderMid = Color.White.copy(alpha = 0.10f),
                     borderBottom = Color.White.copy(alpha = 0.05f),
                     innerStroke = Color.White.copy(alpha = 0.07f),
-                    ambientShadow = Color.Black.copy(alpha = 0.45f),
-                    spotShadow = Color.Black.copy(alpha = 0.60f)
+                    ambientShadow = Color.Black.copy(alpha = 0.42f),
+                    spotShadow = Color.Black.copy(alpha = 0.58f)
                 )
             }
         } else {
             if (emphasized) {
                 LiquidGlassColors(
-                    topFill = Color.White.copy(alpha = 0.90f),
-                    bottomFill = Color(0xFFF2F2F7).copy(alpha = 0.86f),
+                    topFill = Color.White.copy(alpha = if (supportsLiveBlur) 0.66f else 0.90f),
+                    bottomFill = Color(0xFFF2F2F7).copy(alpha = if (supportsLiveBlur) 0.60f else 0.86f),
                     sheenTop = Color.White.copy(alpha = 0.55f),
-                    borderTop = Color.White.copy(alpha = 0.95f),
+                    borderTop = Color.White.copy(alpha = 0.92f),
                     borderMid = Color.Black.copy(alpha = 0.07f),
-                    borderBottom = Color.Black.copy(alpha = 0.11f),
-                    innerStroke = Color.White.copy(alpha = 0.60f),
+                    borderBottom = Color.Black.copy(alpha = 0.10f),
+                    innerStroke = Color.White.copy(alpha = 0.58f),
                     ambientShadow = Color.Black.copy(alpha = 0.12f),
                     spotShadow = Color.Black.copy(alpha = 0.18f)
                 )
             } else {
                 LiquidGlassColors(
-                    topFill = Color(0xFFF7F7FA).copy(alpha = 0.82f),
-                    bottomFill = Color(0xFFECECF1).copy(alpha = 0.78f),
+                    topFill = Color(0xFFF7F7FA).copy(alpha = if (supportsLiveBlur) 0.58f else 0.82f),
+                    bottomFill = Color(0xFFECECF1).copy(alpha = if (supportsLiveBlur) 0.54f else 0.78f),
                     sheenTop = Color.White.copy(alpha = 0.45f),
                     borderTop = Color.White.copy(alpha = 0.85f),
                     borderMid = Color.Black.copy(alpha = 0.06f),
@@ -107,7 +227,7 @@ object LiquidGlassDefaults {
  * 1. Soft elevation shadow (optional)
  * 2. Clipping to [shape]
  * 3. Layered translucent vertical fill + subtle top specular sheen
- * 4. Vertical specular highlight outer border gradient
+ * 4. Top-to-bottom specular highlight outer rim border (0.5–1.dp)
  * 5. Inset inner hairline stroke for crisp glass rim depth
  */
 fun Modifier.liquidGlass(
@@ -116,12 +236,13 @@ fun Modifier.liquidGlass(
     isDark: Boolean? = null,
     emphasized: Boolean = false,
     shadowElevation: Dp = 10.dp,
-    borderWidth: Dp = 1.dp,
-    innerStrokeWidth: Dp = 0.75.dp,
+    borderWidth: Dp = 0.75.dp,
+    innerStrokeWidth: Dp = 0.5.dp,
     tintOverride: Color? = null
 ): Modifier = composed {
     val dark = isDark ?: isSystemInDarkTheme()
     val colors = LiquidGlassDefaults.colors(isDark = dark, emphasized = emphasized)
+    val isCapsule = shape == CircleShape
 
     this
         .then(
@@ -139,7 +260,11 @@ fun Modifier.liquidGlass(
         )
         .clip(shape)
         .drawBehind {
-            val radiusPx = cornerRadius.toPx().coerceAtMost(size.minDimension / 2f)
+            val radiusPx = if (isCapsule) {
+                size.minDimension / 2f
+            } else {
+                cornerRadius.toPx().coerceAtMost(size.minDimension / 2f)
+            }
             val corner = CornerRadius(radiusPx, radiusPx)
             val borderPx = borderWidth.toPx()
             val innerPx = innerStrokeWidth.toPx()
@@ -152,7 +277,7 @@ fun Modifier.liquidGlass(
                 cornerRadius = corner
             )
 
-            // Optional subtle brand tint wash
+            // Optional subtle brand/scrim tint wash
             if (tintOverride != null) {
                 drawRoundRect(color = tintOverride, cornerRadius = corner)
             }
@@ -183,17 +308,15 @@ fun Modifier.liquidGlass(
                 )
             }
 
-            // Outer vertical specular highlight border (bright top-left light reflection)
+            // Outer top-to-bottom specular highlight border
             val halfBorder = borderPx / 2f
             drawRoundRect(
-                brush = Brush.linearGradient(
+                brush = Brush.verticalGradient(
                     colorStops = arrayOf(
                         0.0f to colors.borderTop,
-                        0.42f to colors.borderMid,
+                        0.45f to colors.borderMid,
                         1.0f to colors.borderBottom
-                    ),
-                    start = Offset(0f, 0f),
-                    end = Offset(size.width * 0.35f, size.height)
+                    )
                 ),
                 topLeft = Offset(halfBorder, halfBorder),
                 size = Size(
@@ -210,26 +333,56 @@ fun Modifier.liquidGlass(
 }
 
 /**
- * Convenience container with pure-Compose Liquid Glass chrome.
+ * Convenience capsule/rounded container with pure-Compose Liquid Glass chrome
+ * and optional live backdrop blur behind foreground content on API 31+.
  */
 @Composable
 fun LiquidGlassSurface(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 22.dp,
+    shape: Shape = RoundedCornerShape(cornerRadius),
     emphasized: Boolean = false,
     shadowElevation: Dp = 10.dp,
+    useBackdropBlur: Boolean = false,
+    blurRadius: Dp = 18.dp,
     contentAlignment: Alignment = Alignment.CenterStart,
     tintOverride: Color? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
-        modifier = modifier.liquidGlass(
-            cornerRadius = cornerRadius,
-            emphasized = emphasized,
-            shadowElevation = shadowElevation,
-            tintOverride = tintOverride
-        ),
-        contentAlignment = contentAlignment,
-        content = content
-    )
+        modifier = modifier
+            .then(
+                if (shadowElevation > 0.dp) {
+                    Modifier.shadow(
+                        elevation = shadowElevation,
+                        shape = shape,
+                        clip = false
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .clip(shape),
+        contentAlignment = contentAlignment
+    ) {
+        if (useBackdropBlur) {
+            LiquidGlassBackdropLayer(
+                modifier = Modifier.matchParentSize(),
+                shape = shape,
+                blurRadius = blurRadius
+            )
+        }
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .liquidGlass(
+                    cornerRadius = cornerRadius,
+                    shape = shape,
+                    emphasized = emphasized,
+                    shadowElevation = 0.dp,
+                    tintOverride = tintOverride
+                )
+        )
+        content()
+    }
 }

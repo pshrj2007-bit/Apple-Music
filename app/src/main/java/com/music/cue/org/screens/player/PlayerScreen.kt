@@ -40,8 +40,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.music.cue.org.data.Song
 import com.music.cue.org.ui.components.MarqueeText
 import com.music.cue.org.ui.components.formatTime
@@ -65,6 +68,9 @@ fun PlayerScreen(
     onBack: () -> Unit = {}
 ) {
     var offsetY by remember { mutableFloatStateOf(0f) }
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val artPx = with(density) { 268.dp.roundToPx() }
 
     Scaffold(
         modifier = modifier
@@ -126,7 +132,13 @@ fun PlayerScreen(
             ) {
                 if (song?.albumArtUri != null) {
                     AsyncImage(
-                        model = song.albumArtUri,
+                        model = remember(song.albumArtUri, artPx) {
+                            ImageRequest.Builder(context)
+                                .data(song.albumArtUri)
+                                .crossfade(true)
+                                .size(artPx, artPx)
+                                .build()
+                        },
                         contentDescription = "Album Art",
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop

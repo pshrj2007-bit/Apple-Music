@@ -145,13 +145,15 @@ fun HomeFeedScreen(
             ) {
                 itemsIndexed(
                     items = displayRecent,
-                    key = { index, song -> "${song.id}_$index" }
+                    key = { index, song -> "${song.id}_$index" },
+                    contentType = { _, _ -> "song_item" }
                 ) { index, song ->
                     SongListItem(
                         index = index,
                         song = song,
                         isPlaying = song.id == selectedSongId && isPlaying,
                         musicIconPainter = musicIconPainter,
+                        showDivider = index < displayRecent.lastIndex,
                         onClick = { onSongClick(song, displayRecent, recentSourceLabel) }
                     )
                 }
@@ -330,7 +332,11 @@ fun HomeFeedScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(topPicks, key = { it.id }) { card ->
+                    items(
+                        items = topPicks,
+                        key = { it.id },
+                        contentType = { "top_pick_card" }
+                    ) { card ->
                         TopPickPortraitCard(card = card)
                     }
                 }
@@ -377,7 +383,11 @@ fun HomeFeedScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(displayRecent, key = { "recent_${it.id}" }) { song ->
+                    items(
+                        items = displayRecent,
+                        key = { "recent_${it.id}" },
+                        contentType = { "recent_square_card" }
+                    ) { song ->
                         RecentSquareCard(
                             song = song,
                             musicIconPainter = musicIconPainter,
