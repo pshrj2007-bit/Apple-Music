@@ -74,7 +74,9 @@ import coil.request.ImageRequest
 import com.music.cue.org.data.AudioQualityInfo
 import com.music.cue.org.data.Song
 import com.music.cue.org.ui.theme.AppleBlueDock
+import com.music.cue.org.utils.LocalAppSettings
 import com.music.cue.org.utils.LyricLine
+import com.music.cue.org.utils.PlayerTheme
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -112,6 +114,7 @@ fun ExpandingPlayer(
 
     val context = LocalContext.current
     val density = LocalDensity.current
+    val appSettings = LocalAppSettings.current
     val coroutineScope = rememberCoroutineScope()
     val glassColors = remember { LiquidGlassDefaults.colors(isDark = true, emphasized = true) }
 
@@ -254,13 +257,18 @@ fun ExpandingPlayer(
                                 isLyricsMode = false
                             }
                             coroutineScope.launch {
-                                offset.animateTo(
-                                    targetValue,
-                                    tween(
-                                        durationMillis = if (willExpand) 300 else 260,
-                                        easing = FastOutSlowInEasing
+                                if (appSettings.reduceAnimation) {
+                                    offset.snapTo(targetValue)
+                                } else {
+                                    offset.animateTo(
+                                        targetValue = targetValue,
+                                        animationSpec = androidx.compose.animation.core.spring(
+                                            dampingRatio = 0.86f,
+                                            stiffness = 380f
+                                        ),
+                                        initialVelocity = velocity
                                     )
-                                )
+                                }
                             }
                         }
                     )
@@ -357,21 +365,26 @@ fun ExpandingPlayer(
                                 .fillMaxSize()
                                 .graphicsLayer { alpha = ((f - 0.04f) / 0.56f).coerceIn(0f, 1f) }
                         ) {
-                            if (song.albumArtUri != null) {
-                                val bgModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            if (song.albumArtUri != null && appSettings.playerTheme != PlayerTheme.SIMPLE) {
+                                val useLiveBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                    !appSettings.reduceDynamicBlur &&
+                                    !appSettings.fullScreenCoverArt
+                                val bgModifier = if (useLiveBlur) {
                                     Modifier
                                         .fillMaxSize()
-                                        .blur(58.dp)
+                                        .blur(if (appSettings.playerTheme == PlayerTheme.LEGACY) 72.dp else 58.dp)
                                 } else {
                                     Modifier
                                         .fillMaxSize()
-                                        .graphicsLayer { alpha = 0.42f }
+                                        .graphicsLayer {
+                                            alpha = if (appSettings.fullScreenCoverArt) 0.72f else 0.42f
+                                        }
                                 }
                                 AsyncImage(
                                     model = remember(song.albumArtUri, bgArtSizePx) {
                                         ImageRequest.Builder(context)
                                             .data(song.albumArtUri)
-                                            .crossfade(true)
+                                            .crossfade(!appSettings.reduceAnimation)
                                             .size(bgArtSizePx, bgArtSizePx)
                                             .build()
                                     },
@@ -385,10 +398,10 @@ fun ExpandingPlayer(
                                     .fillMaxSize()
                                     .background(
                                         Brush.verticalGradient(
-                                            0.0f to Color.Black.copy(alpha = 0.48f),
-                                            0.45f to Color.Black.copy(alpha = 0.36f),
-                                            0.78f to Color.Black.copy(alpha = 0.64f),
-                                            1.0f to Color.Black.copy(alpha = 0.88f)
+                                            0.0f to Color.Black.copy(alpha = if (appSettings.playerTheme == PlayerTheme.SIMPLE) 0.92f else 0.48f),
+                                            0.45f to Color.Black.copy(alpha = if (appSettings.playerTheme == PlayerTheme.SIMPLE) 0.94f else 0.36f),
+                                            0.78f to Color.Black.copy(alpha = if (appSettings.playerTheme == PlayerTheme.SIMPLE) 0.96f else 0.64f),
+                                            1.0f to Color.Black.copy(alpha = 0.90f)
                                         )
                                     )
                             )

@@ -67,6 +67,7 @@ fun CueTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     // Keep dynamicColor false by default so Apple Music palette is always used
     dynamicColor: Boolean = false,
+    fontStyle: com.music.cue.org.utils.AppFontStyle = com.music.cue.org.utils.AppFontStyle.SYSTEM_DEFAULT,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
@@ -91,7 +92,7 @@ fun CueTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = Typography
+        typography = typographyFor(fontStyle)
     ) {
         CompositionLocalProvider(
             LocalContentColor provides colorScheme.onBackground,

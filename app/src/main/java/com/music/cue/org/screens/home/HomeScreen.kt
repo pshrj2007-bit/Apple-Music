@@ -1,6 +1,7 @@
 package com.music.cue.org.screens.home
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -12,9 +13,11 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -46,7 +49,8 @@ fun HomeScreen(
     viewModel: HomeScreenViewModel = viewModel(
         factory = HomeScreenViewModelFactory(SongRepos(context), UserPrefs(context))
     ),
-    onSongClick: () -> Unit = {}
+    onSongClick: () -> Unit = {},
+    onOpenSettings: () -> Unit
 ) {
     val songs by viewModel.songs.collectAsState()
     val songsTab by viewModel.songsTab.collectAsState()
@@ -123,7 +127,7 @@ fun HomeScreen(
                     )
                 }
                 selectedGroup == null -> {
-                    LibraryHeader()
+                    LibraryHeader(onOpenSettings = onOpenSettings)
                     LiquidGlassSearchPill(
                         query = searchQuery,
                         onQueryChange = { viewModel.updateSearchQuery(it) },
@@ -141,7 +145,35 @@ fun HomeScreen(
                     )
                 }
                 else -> {
-                    Header(title = selectedGroup ?: "", onBack = { viewModel.navigateBack() })
+                    val appSettings = com.music.cue.org.utils.LocalAppSettings.current
+                    val groupArt = songs.firstOrNull { it.albumArtUri != null }?.albumArtUri
+                    if (appSettings.fullScreenAlbumCover && groupArt != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp)
+                        ) {
+                            coil.compose.AsyncImage(
+                                model = groupArt,
+                                contentDescription = null,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            0.0f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.25f),
+                                            1.0f to MaterialTheme.colorScheme.background
+                                        )
+                                    )
+                            )
+                            Header(title = selectedGroup ?: "", onBack = { viewModel.navigateBack() })
+                        }
+                    } else {
+                        Header(title = selectedGroup ?: "", onBack = { viewModel.navigateBack() })
+                    }
                     LiquidGlassSearchPill(
                         query = searchQuery,
                         onQueryChange = { viewModel.updateSearchQuery(it) },
@@ -381,17 +413,45 @@ fun HomeScreen(
 }
 
 @Composable
-private fun LibraryHeader() {
-    Text(
-        text = "Library",
-        fontSize = 33.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.5).sp,
-        color = MaterialTheme.colorScheme.onBackground,
+private fun LibraryHeader(onOpenSettings: () -> Unit) {
+    var showMenu by remember { mutableStateOf(false) }
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp)
-    )
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Library",
+            fontSize = 33.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.5).sp,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.weight(1f)
+        )
+        Box {
+            IconButton(onClick = { showMenu = true }) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "Library menu",
+                    tint = MaterialTheme.colorScheme.onBackground
+                )
+            }
+            DropdownMenu(
+                expanded = showMenu,
+                onDismissRequest = { showMenu = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Settings") },
+                    leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                    onClick = {
+                        showMenu = false
+                        onOpenSettings()
+                    }
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -608,5 +668,5 @@ private fun AddToPlaylistDialog(
 @Preview(showBackground = true)
 @Composable
 fun HomeScreenPreview() {
-    HomeScreen()
+    HomeScreen(onOpenSettings = {})
 }

@@ -15,7 +15,9 @@ import com.music.cue.org.data.AudioQualityInfo
 import com.music.cue.org.data.Song
 import com.music.cue.org.playback.PlaybackService
 import com.music.cue.org.repos.SongRepos
+import com.music.cue.org.utils.AppSettings
 import com.music.cue.org.utils.AudioMetadataInspector
+import com.music.cue.org.utils.EmbeddedLyricsReader
 import com.music.cue.org.utils.LrcParser
 import com.music.cue.org.utils.LyricLine
 import com.music.cue.org.utils.UserPrefs
@@ -85,6 +87,9 @@ class HomeScreenViewModel(
     private val _themeMode = MutableStateFlow(ThemeMode.fromKey(userPrefs.getThemeMode()))
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
+    private val _appSettings = MutableStateFlow(userPrefs.getAppSettings())
+    val appSettings: StateFlow<AppSettings> = _appSettings.asStateFlow()
+
     private val _sortOrder = MutableStateFlow(SortOrder.fromKey(userPrefs.getSortOrder()))
     val sortOrder: StateFlow<SortOrder> = _sortOrder.asStateFlow()
 
@@ -147,6 +152,9 @@ class HomeScreenViewModel(
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
+    private val _isPlayingIntended = MutableStateFlow(false)
+    val isPlayingIntended: StateFlow<Boolean> = _isPlayingIntended.asStateFlow()
+
     private val _shuffleEnabled = MutableStateFlow(false)
     val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
 
@@ -178,6 +186,12 @@ class HomeScreenViewModel(
         refreshSongs()
     }
 
+    private fun updatePlayingIntended(controller: Player) {
+        _isPlayingIntended.value = controller.playWhenReady &&
+            controller.playbackState != Player.STATE_ENDED &&
+            controller.playbackState != Player.STATE_IDLE
+    }
+
     fun initController(context: Context) {
         appContext = context.applicationContext
         val sessionToken = SessionToken(context, ComponentName(context, PlaybackService::class.java))
@@ -186,12 +200,23 @@ class HomeScreenViewModel(
             mediaController?.let { controller ->
                 _shuffleEnabled.value = controller.shuffleModeEnabled
                 _repeatMode.value = controller.repeatMode
+                _isPlaying.value = controller.isPlaying
+                updatePlayingIntended(controller)
                 controller.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         _isPlaying.value = isPlaying
+                        updatePlayingIntended(controller)
                         if (isPlaying) {
                             startProgressUpdate()
                         }
+                    }
+
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        updatePlayingIntended(controller)
+                    }
+
+                    override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                        updatePlayingIntended(controller)
                     }
 
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -203,12 +228,14 @@ class HomeScreenViewModel(
                             inspectTrackAsync(currentSong)
                         }
                         _duration.value = controller.duration.coerceAtLeast(0L)
+                        updatePlayingIntended(controller)
                     }
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (playbackState == Player.STATE_READY) {
                             _duration.value = controller.duration.coerceAtLeast(0L)
                         }
+                        updatePlayingIntended(controller)
                     }
 
                     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -223,12 +250,7 @@ class HomeScreenViewModel(
 
             _selectedSong.value?.let { song ->
                 val queue = _playbackQueue.value.ifEmpty { listOf(song) }
-                val mediaItems = queue.map { s ->
-                    MediaItem.Builder()
-                        .setMediaId(s.contentUri)
-                        .setUri(s.contentUri.toUri())
-                        .build()
-                }
+                val mediaItems = queue.map { s -> buildMediaItem(s) }
                 val startIndex = queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
                 mediaController?.setMediaItems(mediaItems, startIndex, userPrefs.getLastPosition())
                 mediaController?.prepare()
@@ -237,21 +259,54 @@ class HomeScreenViewModel(
         }
     }
 
+    private fun buildMediaItem(song: Song): MediaItem {
+        val metaBuilder = androidx.media3.common.MediaMetadata.Builder()
+            .setTitle(song.title)
+            .setDisplayTitle(song.title)
+            .setArtist(song.artist)
+            .setAlbumTitle(song.album)
+        val art = song.albumArtUri?.trim()
+        if (!art.isNullOrEmpty()) {
+            runCatching { art.toUri() }.getOrNull()?.let { metaBuilder.setArtworkUri(it) }
+        }
+        return MediaItem.Builder()
+            .setMediaId(song.contentUri)
+            .setUri(song.contentUri.toUri())
+            .setMediaMetadata(metaBuilder.build())
+            .build()
+    }
+
+    private var pendingSeekTargetMs: Long? = null
+    private var pendingSeekUntilMs: Long = 0L
+
     fun startProgressUpdate() {
         progressJob?.cancel()
         progressJob = viewModelScope.launch {
             while (_isPlaying.value) {
                 val position = mediaController?.currentPosition?.coerceAtLeast(0L) ?: 0L
-                _currentPosition.value = position
-                userPrefs.saveLastPosition(position)
+                val target = pendingSeekTargetMs
+                if (target != null && System.currentTimeMillis() < pendingSeekUntilMs) {
+                    if (kotlin.math.abs(position - target) <= 750L) {
+                        pendingSeekTargetMs = null
+                        _currentPosition.value = position
+                        userPrefs.saveLastPosition(position)
+                    }
+                } else {
+                    pendingSeekTargetMs = null
+                    _currentPosition.value = position
+                    userPrefs.saveLastPosition(position)
+                }
                 delay(500)
             }
         }
     }
 
     fun seekTo(position: Long) {
-        mediaController?.seekTo(position)
-        _currentPosition.value = position
+        val safePos = position.coerceAtLeast(0L)
+        pendingSeekTargetMs = safePos
+        pendingSeekUntilMs = System.currentTimeMillis() + 900L
+        _currentPosition.value = safePos
+        mediaController?.seekTo(safePos)
     }
 
     fun onMainTabSelected(tab: MainTab) {
@@ -264,6 +319,13 @@ class HomeScreenViewModel(
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
         userPrefs.saveThemeMode(mode.key)
+    }
+
+    fun updateAppSettings(transform: (AppSettings) -> AppSettings) {
+        val updated = transform(_appSettings.value)
+        _appSettings.value = updated
+        userPrefs.saveAppSettings(updated)
+        PlaybackService.instance?.applySettingsLive(updated)
     }
 
     fun setSortOrder(order: SortOrder) {
@@ -407,12 +469,7 @@ class HomeScreenViewModel(
                     _currentPosition.value = lastPos
                     inspectTrackAsync(lastSong)
 
-                    val mediaItems = rawSongsTab.map { s ->
-                        MediaItem.Builder()
-                            .setMediaId(s.contentUri)
-                            .setUri(s.contentUri.toUri())
-                            .build()
-                    }
+                    val mediaItems = rawSongsTab.map { s -> buildMediaItem(s) }
                     val startIndex = rawSongsTab.indexOfFirst { it.id == lastSong.id }.coerceAtLeast(0)
 
                     mediaController?.let { controller ->
@@ -448,15 +505,24 @@ class HomeScreenViewModel(
         }
         if (cachedLyrics != null) {
             _currentLyrics.value = cachedLyrics
+        } else {
+            _currentLyrics.value = emptyList()
         }
 
         val ctx = appContext ?: return
+        val mediaMetaLyrics = runCatching {
+            val extras = mediaController?.mediaMetadata?.extras
+            extras?.getString("lyrics") ?: extras?.getString("LYRICS")
+        }.getOrNull()
+
         inspectSongJob = viewModelScope.launch(Dispatchers.IO) {
             val quality = cachedQuality ?: AudioMetadataInspector.inspect(ctx, song).also {
                 qualityCache[song.id] = it
             }
-            val lyrics = cachedLyrics ?: LrcParser.loadForAudioPath(song.filePath).also {
-                lyricsCache[song.id] = it
+            val lyrics = cachedLyrics ?: EmbeddedLyricsReader.loadLyrics(ctx, song, mediaMetaLyrics).also {
+                if (it.isNotEmpty()) {
+                    lyricsCache[song.id] = it
+                }
             }
             if (_selectedSong.value?.id == song.id) {
                 _currentAudioQuality.value = quality
@@ -746,12 +812,7 @@ class HomeScreenViewModel(
                 controller.seekTo(foundIndex, 0L)
                 controller.play()
             } else {
-                val mediaItems = currentQueue.map { s ->
-                    MediaItem.Builder()
-                        .setMediaId(s.contentUri)
-                        .setUri(s.contentUri.toUri())
-                        .build()
-                }
+                val mediaItems = currentQueue.map { s -> buildMediaItem(s) }
                 controller.setMediaItems(mediaItems, index, 0L)
                 controller.prepare()
                 controller.play()
@@ -760,8 +821,15 @@ class HomeScreenViewModel(
     }
 
     fun togglePlayPause() {
+        val service = PlaybackService.instance
         mediaController?.let {
-            if (it.isPlaying) it.pause() else it.play()
+            if (it.playWhenReady && it.playbackState != Player.STATE_ENDED && it.playbackState != Player.STATE_IDLE) {
+                _isPlayingIntended.value = false
+                if (service != null) service.pauseWithOptionalFade() else it.pause()
+            } else {
+                _isPlayingIntended.value = true
+                if (service != null) service.resumeImmediately() else it.play()
+            }
         }
     }
 
